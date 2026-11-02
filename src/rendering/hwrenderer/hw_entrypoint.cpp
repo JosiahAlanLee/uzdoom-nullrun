@@ -151,7 +151,7 @@ static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActo
 	if (candidates.Size() > MAX_CASTERS)
 	{
 		std::sort(candidates.Data(), candidates.Data() + candidates.Size(),
-			[](const CasterCandidate &a, const CasterCandidate &b) { return a.dist2 < b.dist2; });
+			[](const CasterCandidate &a, const CasterCandidate &b) { return a.dist2 != b.dist2 ? a.dist2 < b.dist2 : a.actor->SpawnOrder < b.actor->SpawnOrder; });
 		candidates.Resize(MAX_CASTERS);
 	}
 

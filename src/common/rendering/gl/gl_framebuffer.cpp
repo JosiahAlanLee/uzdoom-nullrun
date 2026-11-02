@@ -434,13 +434,15 @@ void OpenGLFrameBuffer::UpdateShadowMap()
 		static_cast<GLDataBuffer*>(screen->mShadowMap.mLightList)->BindBase();
 		static_cast<GLDataBuffer*>(screen->mShadowMap.mNodesBuffer)->BindBase();
 		static_cast<GLDataBuffer*>(screen->mShadowMap.mLinesBuffer)->BindBase();
-		static_cast<GLDataBuffer*>(screen->mShadowMap.mCasterList)->BindBase();
+		if (screen->mShadowMap.ActorCasterCount() > 0)
+			static_cast<GLDataBuffer*>(screen->mShadowMap.mCasterList)->BindBase();
 
 		GLRenderer->mBuffers->BindShadowMapFB();
 
 		GLRenderer->mShadowMapShader->Bind();
 		GLRenderer->mShadowMapShader->Uniforms->ShadowmapQuality = gl_shadowmap_quality;
 		GLRenderer->mShadowMapShader->Uniforms->NodesCount = screen->mShadowMap.NodesCount();
+		GLRenderer->mShadowMapShader->Uniforms->ActorCasterCount = screen->mShadowMap.ActorCasterCount();
 		GLRenderer->mShadowMapShader->Uniforms.SetData();
 		static_cast<GLDataBuffer*>(GLRenderer->mShadowMapShader->Uniforms.GetBuffer())->BindBase();
 

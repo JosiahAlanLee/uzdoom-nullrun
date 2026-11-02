@@ -86,7 +86,7 @@ CVAR(Bool, gl_light_shadowmap_actors_renderradius, false, CVAR_ARCHIVE | CVAR_GL
 ADD_STAT(shadowmap)
 {
 	FString out;
-	out.Format("upload=%04.2f ms  lights=%d  shadowmapped=%d", IShadowMap::UpdateCycles.TimeMS(), IShadowMap::LightsProcessed, IShadowMap::LightsShadowmapped);
+	out.Format("upload=%04.2f ms  lights=%d  shadowmapped=%d  casters=%d", IShadowMap::UpdateCycles.TimeMS(), IShadowMap::LightsProcessed, IShadowMap::LightsShadowmapped, screen->mShadowMap.ActorCasterCount());
 	return out;
 }
 
@@ -144,13 +144,14 @@ void IShadowMap::UploadLights()
 
 	mLightList->SetData(sizeof(float) * mLights.Size(), &mLights[0], BufferUsageType::Stream);
 
-	if (mCasterList == nullptr)
-		mCasterList = screen->CreateDataBuffer(LIGHTCASTERS_BINDINGPOINT, true, false);
-
-	// The caster list may legitimately be empty (gl_light_shadowmap_actors off):
-	// upload a zero-sized buffer then, and the shadowmap shader's loop over
-	// ActorCasterCount does nothing.
-	mCasterList->SetData(sizeof(float) * mCasters.Size(), mCasters.Size() ? &mCasters[0] : nullptr, BufferUsageType::Stream);
+	// No actor allocation or upload while disabled (or with no eligible casters).
+	// The shader count is zero, so no storage is read in that case.
+	if (mCasters.Size() > 0)
+	{
+		if (mCasterList == nullptr)
+			mCasterList = screen->CreateDataBuffer(LIGHTCASTERS_BINDINGPOINT, true, false);
+		mCasterList->SetData(sizeof(float) * mCasters.Size(), &mCasters[0], BufferUsageType::Stream);
+	}
 }
 
 
