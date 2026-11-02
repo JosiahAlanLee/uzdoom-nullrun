@@ -1,3 +1,4 @@
+#include "r_data/simtexture.h"
 /*
 ** p_setup.cpp
 **
@@ -337,6 +338,7 @@ void FLevelLocals::ClearLevelData(bool fullgc)
 	FraggleScriptThinker = nullptr;
 	CorpseQueue.Clear();
 	canvasTextureInfo.EmptyList();
+	SimTextures::Forget(this);
 	sections.Clear();
 	segs.Clear();
 	extsectors.Clear();

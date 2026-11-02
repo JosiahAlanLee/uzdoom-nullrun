@@ -1,3 +1,4 @@
+#include "r_data/simtexture.h"
 /*
 ** gl_renderstate.cpp
 **
@@ -319,8 +320,14 @@ void FGLRenderState::ApplyMaterial(FMaterial *mat, int clampmode, int translatio
 
 	clampmode = tex->GetClampMode(clampmode);
 
+    bool simulation=false;
+    if(SimTextures::Enabled)
+    {
+        if(auto state=SimTextures::ForTexture(tex->GetTexture()))
+        {state->lastVisible=SimTextures::Frame;simulation=true;}
+    }
 	// avoid rebinding the same texture multiple times.
-	if (mat == lastMaterial && lastClamp == clampmode && translation == lastTranslation) return;
+	if (!simulation && mat == lastMaterial && lastClamp == clampmode && translation == lastTranslation) return;
 	lastMaterial = mat;
 	lastClamp = clampmode;
 	lastTranslation = translation;

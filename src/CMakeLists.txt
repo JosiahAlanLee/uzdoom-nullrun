@@ -946,6 +946,8 @@ set (PCH_SOURCES
 	r_data/sprites.cpp
 	r_data/portalgroups.cpp
 	r_data/voxeldef.cpp
+	r_data/simtexture_vm.cpp
+	r_data/simtexture.cpp
 	r_data/r_canvastexture.cpp
 	r_data/r_interpolate.cpp
 	r_data/r_vanillatrans.cpp
@@ -1154,6 +1156,7 @@ set (PCH_SOURCES
 	common/rendering/gl/gl_postprocessstate.cpp
 	common/rendering/gl/gl_debug.cpp
 	common/rendering/gl/gl_buffers.cpp
+	common/rendering/gl/gl_simtexture.cpp
 	common/rendering/gl/gl_hwtexture.cpp
 	common/rendering/gl/gl_samplers.cpp
 	common/rendering/gl/gl_shader.cpp
