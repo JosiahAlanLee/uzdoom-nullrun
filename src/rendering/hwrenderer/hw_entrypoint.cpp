@@ -177,7 +177,9 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 	for (auto light = Level->lights; light; light = light->next)
 	{
 		IShadowMap::LightsProcessed++;
-		if (light->shadowmapped && light->IsActive() && lightindex < 1024)
+		// A convex room needs no wall shadow map, but still needs actor columns.
+		const bool actorShadows = gl_light_shadowmap_actors && !light->DontShadowmap();
+		if ((light->shadowmapped || actorShadows) && light->IsActive() && lightindex < 1024)
 		{
 			IShadowMap::LightsShadowmapped++;
 

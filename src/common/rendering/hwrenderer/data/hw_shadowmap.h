@@ -42,7 +42,7 @@ public:
 	bool PerformUpdate();
 	void FinishUpdate()
 	{
-		UpdateCycles.Clock();
+		UpdateCycles.Unclock();
 	}
 
 	unsigned int NodesCount() const
