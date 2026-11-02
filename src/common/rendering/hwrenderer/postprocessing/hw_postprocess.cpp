@@ -881,6 +881,7 @@ void PPShadowMap::Update(PPRenderState* renderstate)
 	ShadowMapUniforms uniforms;
 	uniforms.ShadowmapQuality = (float)gl_shadowmap_quality;
 	uniforms.NodesCount = screen->mShadowMap.NodesCount();
+	uniforms.ActorCasterCount = screen->mShadowMap.ActorCasterCount();
 
 	renderstate->PushGroup("shadowmap");
 

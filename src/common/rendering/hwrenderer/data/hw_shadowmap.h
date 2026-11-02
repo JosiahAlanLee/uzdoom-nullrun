@@ -74,6 +74,27 @@ public:
 		mLights[index + 3] = r;
 	}
 
+	// Actor column casters (wishlist item 22a): one group of four floats
+	// (x, y, radius, unused) per actor, matching the GPU buffer layout.
+	void SetActorCaster(int index, float x, float y, float radius)
+	{
+		index *= 4;
+		mCasters[index] = x;
+		mCasters[index + 1] = y;
+		mCasters[index + 2] = radius;
+		mCasters[index + 3] = 0.0f;
+	}
+
+	void SetActorCasterCount(int count)
+	{
+		mCasters.Resize(count * 4);
+	}
+
+	int ActorCasterCount() const
+	{
+		return mCasters.Size() / 4;
+	}
+
 	bool Enabled() const
 	{
 		return mAABBTree != nullptr;
@@ -87,6 +108,9 @@ protected:
 	// Working buffer for creating the list of lights. Stored here to avoid allocating memory each frame
 	TArray<float> mLights;
 
+	// Working buffer for the list of actor column casters (4 floats each, see SetActorCaster).
+	TArray<float> mCasters;
+
 	// AABB-tree of the level, used for ray tests, owned by the playsim, not the renderer.
 	hwrenderer::LevelAABBTree* mAABBTree = nullptr;
 	bool mNewTree = false;
@@ -98,6 +122,9 @@ protected:
 	// These buffers need to be accessed by the OpenGL backend directly so that they can be bound.
 public:
 	IDataBuffer *mLightList = nullptr;
+
+	// Storage buffer with the actor column casters (binding point LIGHTCASTERS_BINDINGPOINT).
+	IDataBuffer *mCasterList = nullptr;
 
 	// OpenGL storage buffers for the AABB tree
 	IDataBuffer *mNodesBuffer = nullptr;

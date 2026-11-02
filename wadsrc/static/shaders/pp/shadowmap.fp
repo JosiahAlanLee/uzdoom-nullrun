@@ -50,6 +50,14 @@ layout(std430, binding = 6) buffer LightList
 	vec4 lights[];
 };
 
+// Actor column casters (wishlist item 22a): vec4(x, y, radius, unused) per actor.
+// Binding point 8: LIGHTCASTERS_BINDINGPOINT in shaderuniforms.h (7 is the bone buffer).
+// When the feature is off, ActorCasterCount is 0 and the buffer is empty.
+layout(std430, binding = 8) buffer LightActorCasters
+{
+	vec4 casters[];
+};
+
 // Overlap test between line segment and axis-aligned bounding box. Returns true if they overlap.
 bool overlapRayAABB(vec2 ray_start2d, vec2 ray_end2d, vec2 aabb_min2d, vec2 aabb_max2d)
 {
@@ -191,6 +199,53 @@ void main()
 
 		// Check if we hit any line between the light and the end position:
 		float t = rayTest(lightpos, pixelpos);
+
+		// Fold actor columns into the hit (wishlist item 22a).
+		//
+		// A caster is an infinite vertical column whose cross section is a 2D
+		// circle. For each circle the ray crosses we store the FAR
+		// ray/circle intersection. That is what keeps the caster's own
+		// surface lit: a fragment on the caster lies on or inside the circle,
+		// at or before the far exit, so its distance never exceeds the stored
+		// one. A wall or floor behind the caster is beyond the far exit and
+		// is shadowed. Using the near intersection instead would put the
+		// caster's front surface past the stored distance and black it out.
+		//
+		// The map is 2D and z-less by design (see hw_shadowmap.cpp), so the
+		// column has no height, exactly like the wall lines it is folded
+		// into.
+		vec2 raydelta = pixelpos - lightpos;
+		float raydist2 = dot(raydelta, raydelta);
+		if (ActorCasterCount > 0 && raydist2 >= 1.0)
+		{
+			float raylen = sqrt(raydist2);
+
+			for (int i = 0; i < ActorCasterCount; i++)
+			{
+				vec4 caster = casters[i];
+				float cr = caster.z;
+				if (cr <= 0.0)
+					continue;
+
+				vec2 oc = caster.xy - lightpos;
+				float oclen = length(oc);
+				if (oclen - cr >= raylen)
+					continue; // circle entirely beyond the ray end
+
+				// t_center: fractional position of the closest point on the ray
+				// line to the circle center; h: half the chord in ray fractions.
+				float t_center = dot(oc, raydelta) / raydist2;
+				vec2 closest = lightpos + raydelta * t_center;
+				vec2 diff = closest - caster.xy;
+				float d2 = dot(diff, diff);
+				if (d2 >= cr * cr)
+					continue; // ray misses the circle
+
+				float t_far = t_center + sqrt(cr * cr - d2) / raylen;
+				if (t_far > 0.0)
+					t = min(t, t_far);
+			}
+		}
 
 		// Calculate the square distance for the hit, if any:
 		vec2 delta = (pixelpos - lightpos) * t;

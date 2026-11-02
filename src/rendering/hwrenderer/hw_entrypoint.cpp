@@ -33,6 +33,10 @@
 #include "g_cvars.h"
 #include "v_draw.h"
 
+#include <algorithm>
+#include <cmath>
+#include <unordered_set>
+
 #include "hw_lightbuffer.h"
 #include "hw_bonebuffer.h"
 #include "hw_cvars.h"
@@ -57,7 +61,99 @@ void CleanSWDrawer()
 #include "a_dynlight.h"
 
 
-void CollectLights(FLevelLocals* Level)
+//===========================================================================
+//
+// Actor column casters (wishlist item 22a)
+//
+// The 1D shadow map is a 2D, z-less distance map built from level lines. To
+// let actors cast shadows into it ("see the shadow before the creature") we
+// gather up to 32 actors nearest the camera and fold each one into the map
+// as a circle column: the far ray/circle intersection is stored, so the
+// caster's own surface stays lit while everything behind the column is
+// shadowed (see LevelAABBTree::RayTest and shadowmap.fp).
+//
+// Actors are found through the blockmap (actors are linked into blockmap
+// blocks, not subsectors), within a fixed radius around the camera. Only
+// actors that may cast a sprite shadow participate: monsters and players by
+// default, any other actor if flagged RF_CASTSPRITESHADOW, none if
+// RF_NOSPRITESHADOW - the same flags that gate the native blob shadow, so
+// decorations are excluded unless flagged.
+//
+//===========================================================================
+
+static bool ActorCastsShadowColumn(AActor *mo)
+{
+	if (mo->renderflags & (RF_FLATSPRITE | RF_WALLSPRITE | RF_INVISIBLE)) return false;
+	if (mo->renderflags & RF_CASTSPRITESHADOW) return true;
+	if (mo->renderflags & RF_NOSPRITESHADOW) return false;
+	return (mo->flags3 & MF3_ISMONSTER) || mo->player != nullptr;
+}
+
+static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActor *camera)
+{
+	static const unsigned int MAX_CASTERS = 32;
+	static const double SEARCH_RADIUS = 8192.0;
+
+	double camx = camera->X();
+	double camy = camera->Y();
+
+	FBlockmap &blockmap = Level->blockmap;
+	int startX = blockmap.GetBlockX(camx);
+	int startY = blockmap.GetBlockY(camy);
+	int blocks = (int)ceil(SEARCH_RADIUS / FBlockmap::MAPBLOCKUNITS);
+
+	TArray<AActor *> candidates;
+	std::unordered_set<AActor *> seen;
+
+	// A big actor is linked into several blocks, so the same actor can show up
+	// more than once; dedupe with a set.
+	for (int by = startY - blocks; by <= startY + blocks; by++)
+	{
+		for (int bx = startX - blocks; bx <= startX + blocks; bx++)
+		{
+			if (!blockmap.isValidBlock(bx, by)) continue;
+			for (FBlockNode *node = blockmap.blocklinks[by * blockmap.bmapwidth + bx]; node != nullptr; node = node->NextActor)
+			{
+				AActor *mo = node->Me;
+				if (mo == nullptr || !ActorCastsShadowColumn(mo) || !seen.insert(mo).second) continue;
+
+				double dx = mo->X() - camx;
+				double dy = mo->Y() - camy;
+				if (dx * dx + dy * dy <= SEARCH_RADIUS * SEARCH_RADIUS)
+					candidates.Push(mo);
+			}
+		}
+	}
+
+	// Keep the casters nearest the camera. This is a heuristic: a caster just
+	// behind the camera can displace a slightly more distant one that is
+	// actually visible. Accepted for v1; the alternative (per-light caster
+	// lists) costs more than it is worth at this point.
+	if (candidates.Size() > MAX_CASTERS)
+	{
+		std::sort(candidates.Data(), candidates.Data() + candidates.Size(), [&](AActor *a, AActor *b)
+			{
+				double adx = a->X() - camx;
+				double ady = a->Y() - camy;
+				double bdx = b->X() - camx;
+				double bdy = b->Y() - camy;
+				return adx * adx + ady * ady < bdx * bdx + bdy * bdy;
+			});
+		candidates.Resize(MAX_CASTERS);
+	}
+
+	sm->SetActorCasterCount(candidates.Size());
+	for (unsigned int i = 0; i < candidates.Size(); i++)
+	{
+		AActor *mo = candidates[i];
+		// Floats, like the light list: the shadow map only stores relative
+		// 2D distances, and the GPU path works in floats anyway.
+		sm->SetActorCaster(i, (float)mo->X(), (float)mo->Y(), (float)mo->RenderRadius());
+	}
+}
+
+
+void CollectLights(FLevelLocals* Level, AActor* camera)
 {
 	IShadowMap* sm = &screen->mShadowMap;
 	int lightindex = 0;
@@ -85,6 +181,18 @@ void CollectLights(FLevelLocals* Level)
 	{
 		sm->SetLight(lightindex, 0, 0, 0, 0);
 	}
+
+	// Actor column casters (wishlist item 22a). With the cvar off the list is
+	// empty, the uploaded buffer is zero-sized and both shadow consumers
+	// (CPU RayTest and shadowmap.fp) skip the circle tests entirely.
+	if (gl_light_shadowmap_actors && camera != nullptr)
+	{
+		CollectActorShadowCasters(sm, Level, camera);
+	}
+	else
+	{
+		sm->SetActorCasterCount(0);
+	}
 }
 
 
@@ -104,7 +212,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	{
 		screen->SetAABBTree(camera->Level->aabbTree);
 		screen->mShadowMap.SetCollectLights([=] {
-			CollectLights(camera->Level);
+			CollectLights(camera->Level, camera);
 		});
 		screen->UpdateShadowMap();
 	}

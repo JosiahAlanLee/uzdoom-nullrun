@@ -56,6 +56,12 @@ int IShadowMap::LightsShadowmapped;
 
 CVAR(Bool, gl_light_shadowmap, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 
+// Wishlist item 22a: fold actor columns into the 2D shadow map so creatures
+// cast shadows through designated lights ("see the shadow before the
+// creature"). Off by default: with the cvar off the caster list is empty, the
+// shader loop has zero iterations and the CPU shadow test does no extra work.
+CVAR(Bool, gl_light_shadowmap_actors, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+
 ADD_STAT(shadowmap)
 {
 	FString out;
@@ -84,7 +90,7 @@ CUSTOM_CVAR(Int, gl_shadowmap_quality, 1024, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 bool IShadowMap::ShadowTest(const DVector3 &lpos, const DVector3 &pos)
 {
 	if (mAABBTree && gl_light_shadowmap)
-		return mAABBTree->RayTest(lpos, pos) >= 1.0f;
+		return mAABBTree->RayTest(lpos, pos, mCasters.Data(), mCasters.Size() / 4) >= 1.0f;
 	else
 		return true;
 }
@@ -116,6 +122,14 @@ void IShadowMap::UploadLights()
 		mLightList = screen->CreateDataBuffer(LIGHTLIST_BINDINGPOINT, true, false);
 
 	mLightList->SetData(sizeof(float) * mLights.Size(), &mLights[0], BufferUsageType::Stream);
+
+	if (mCasterList == nullptr)
+		mCasterList = screen->CreateDataBuffer(LIGHTCASTERS_BINDINGPOINT, true, false);
+
+	// The caster list may legitimately be empty (gl_light_shadowmap_actors off):
+	// upload a zero-sized buffer then, and the shadowmap shader's loop over
+	// ActorCasterCount does nothing.
+	mCasterList->SetData(sizeof(float) * mCasters.Size(), mCasters.Size() ? &mCasters[0] : nullptr, BufferUsageType::Stream);
 }
 
 
@@ -143,6 +157,7 @@ void IShadowMap::UploadAABBTree()
 void IShadowMap::Reset()
 {
 	delete mLightList; mLightList = nullptr;
+	delete mCasterList; mCasterList = nullptr;
 	delete mNodesBuffer; mNodesBuffer = nullptr;
 	delete mLinesBuffer; mLinesBuffer = nullptr;
 }

@@ -797,7 +797,8 @@ struct ShadowMapUniforms
 {
 	float ShadowmapQuality;
 	int NodesCount;
-	float Padding0, Padding1;
+	int ActorCasterCount;
+	float Padding1;
 
 	static std::vector<UniformFieldDesc> Desc()
 	{
@@ -805,7 +806,7 @@ struct ShadowMapUniforms
 		{
 			{ "ShadowmapQuality", UniformType::Float, offsetof(ShadowMapUniforms, ShadowmapQuality) },
 			{ "NodesCount", UniformType::Int, offsetof(ShadowMapUniforms, NodesCount) },
-			{ "Padding0", UniformType::Float, offsetof(ShadowMapUniforms, Padding0) },
+			{ "ActorCasterCount", UniformType::Int, offsetof(ShadowMapUniforms, ActorCasterCount) },
 			{ "Padding1", UniformType::Float, offsetof(ShadowMapUniforms, Padding1) },
 		};
 	}

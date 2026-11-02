@@ -16,6 +16,7 @@
 */
 
 #include <algorithm>
+#include <cmath>
 #include "hw_aabbtree.h"
 
 namespace hwrenderer
@@ -48,7 +49,7 @@ TArray<int> LevelAABBTree::FindNodePath(unsigned int line, unsigned int node)
 	return path;
 }
 
-double LevelAABBTree::RayTest(const DVector3 &ray_start, const DVector3 &ray_end)
+double LevelAABBTree::RayTest(const DVector3 &ray_start, const DVector3 &ray_end, const float *casters, int caster_count)
 {
 	// Precalculate some of the variables used by the ray/line intersection test
 	DVector2 raydelta = (ray_end - ray_start).XY();
@@ -89,6 +90,53 @@ double LevelAABBTree::RayTest(const DVector3 &ray_start, const DVector3 &ray_end
 			stack[stack_pos - 1] = nodes[node_index].left_node;
 			stack[stack_pos] = nodes[node_index].right_node;
 			stack_pos++;
+		}
+	}
+
+	// Fold circle casters into the result (wishlist item 22a: actor columns in the 2D shadow map).
+	//
+	// A caster is treated as an infinite vertical column whose cross section is a 2D circle.
+	// For each circle that the ray crosses we use the FAR ray/circle intersection, not the
+	// near one. This is the self-shadow trick: a fragment on the caster's own surface lies
+	// on or inside the circle, at or before the far exit, so it compares against a stored
+	// distance that is at least its own and stays lit. Everything behind the far exit is
+	// shadowed. Using the near intersection instead would put the caster's front surface
+	// past the stored distance and black the caster out.
+	//
+	// The map is 2D and z-less by design (see hw_shadowmap.cpp), so the column has no
+	// height: a light under a floor already lights through it, and this only adds the
+	// same 2D behaviour for actors.
+	if (caster_count > 0 && casters != nullptr)
+	{
+		double raylen = sqrt(raydist2);
+		DVector2 raystart = ray_start.XY();
+
+		for (int i = 0; i < caster_count; i++)
+		{
+			const float *c = casters + i * 4;
+			double cr = c[2];
+			if (cr <= 0.0)
+				continue;
+
+			// Cheap early-out: skip the circle if its nearest point is beyond the ray end.
+			DVector2 oc(c[0] - raystart.X, c[1] - raystart.Y);
+			double oclen = sqrt(oc | oc);
+			if (oclen - cr >= raylen)
+				continue;
+
+			// Ray/circle intersection. t_center is the fractional position of the
+			// closest point on the ray line to the circle center; h is half the
+			// chord length in ray fractions.
+			double t_center = (oc | raydelta) / raydist2;
+			DVector2 closest = raystart + raydelta * t_center;
+			DVector2 diff = closest - DVector2(c[0], c[1]);
+			double d2 = diff | diff;
+			if (d2 >= cr * cr)
+				continue; // ray misses the circle
+
+			double t_far = t_center + sqrt(cr * cr - d2) / raylen;
+			if (t_far > 0.0)
+				hit_fraction = std::min(hit_fraction, t_far);
 		}
 	}
 

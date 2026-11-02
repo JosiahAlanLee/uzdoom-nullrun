@@ -431,6 +431,7 @@ void OpenGLFrameBuffer::UpdateShadowMap()
 		static_cast<GLDataBuffer*>(screen->mShadowMap.mLightList)->BindBase();
 		static_cast<GLDataBuffer*>(screen->mShadowMap.mNodesBuffer)->BindBase();
 		static_cast<GLDataBuffer*>(screen->mShadowMap.mLinesBuffer)->BindBase();
+		static_cast<GLDataBuffer*>(screen->mShadowMap.mCasterList)->BindBase();
 
 		GLRenderer->mBuffers->BindShadowMapFB();
 
