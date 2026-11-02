@@ -831,12 +831,24 @@ private:
 	int CurrentIndex = 0;
 };
 
+struct FogPassUniforms
+{
+	int HistoryValid;
+	float DepthA, DepthB, Padding;
+	static std::vector<UniformFieldDesc> Desc()
+	{
+		return { { "HistoryValid", UniformType::Int, 0 },
+			{ "DepthA", UniformType::Float, 4 }, { "DepthB", UniformType::Float, 8 } };
+	}
+};
+
 class PPCustomShaderInstance
 {
 public:
 	PPCustomShaderInstance(PostProcessShader *desc, std::unique_ptr<PPPersistentBuffer> *lastInputTexture);
 
 	void Run(PPRenderState *renderstate);
+	void ResetFogHistory() { FogHistoryValid = false; }
 
 	PostProcessShader *Desc = nullptr;
 
@@ -846,6 +858,14 @@ private:
 	void SetUniforms(PPRenderState *renderstate);
 
 	PPShader Shader;
+	PPShader FogTemporal = { "shaders/pp/fog_temporal.fp", "", FogPassUniforms::Desc() };
+	PPShader FogComposite = { "shaders/pp/fog_composite.fp", "", FogPassUniforms::Desc() };
+	PPShader FogDepth = { "shaders/pp/fog_depth.fp", "", {} };
+	PPTexture FogRaw;
+	PPTexture FogRawDepth;
+	std::unique_ptr<PPPersistentBuffer> FogHistory;
+	bool FogHistoryValid = false;
+	void CompositeFog(PPRenderState *renderstate);
 	int UniformStructSize = 0;
 	std::vector<UniformFieldDesc> Fields;
 	std::vector<std::unique_ptr<FString>> FieldNames;

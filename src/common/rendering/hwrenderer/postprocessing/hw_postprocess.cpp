@@ -960,6 +960,7 @@ void PPCustomShaders::Run(PPRenderState *renderstate, FString target)
 
 	for (auto &shader : mShaders)
 	{
+		if (!shader->Desc->Enabled) shader->ResetFogHistory();
 		if (shader->Desc->Target == target && shader->Desc->Enabled &&
 			(!shader->Desc->NeedsDepth || !screen->IsVulkan()))
 		{
@@ -1082,15 +1083,68 @@ void PPCustomShaderInstance::Run(PPRenderState *renderstate)
 	renderstate->Shader = &Shader;
 	renderstate->Viewport = screen->mScreenViewport;
 	renderstate->SetNoBlend();
-	renderstate->SetOutputNext();
-	//renderstate->SetDebugName(Desc->ShaderLumpName.GetChars());
+	if (Desc->FogLayer)
+	{
+		int width = max(1, int(renderstate->Viewport.width * Desc->ResolutionScale));
+		int height = max(1, int(renderstate->Viewport.height * Desc->ResolutionScale));
+		if (!FogHistory || FogRaw.Width != width || FogRaw.Height != height)
+		{
+			FogRaw = { width, height, PixelFormat::Rgba16f };
+			FogRawDepth = { width, height, PixelFormat::R32f };
+			FogHistory = std::make_unique<PPPersistentBuffer>(width, height, PixelFormat::Rgba16f);
+			FogHistoryValid = false;
+		}
+		renderstate->Viewport = { 0, 0, width, height };
+		renderstate->SetOutputTexture(&FogRaw);
+	}
+	else renderstate->SetOutputNext();
 
 	SetTextures(renderstate);
 	SetUniforms(renderstate);
 
 	renderstate->Draw();
+	if (Desc->FogLayer) CompositeFog(renderstate);
 
 	renderstate->PopGroup();
+}
+
+void PPCustomShaderInstance::CompositeFog(PPRenderState *renderstate)
+{
+	FogPassUniforms uniforms = { FogHistoryValid ? 1 : 0,
+		1.0f / screen->GetZFar() - 1.0f / screen->GetZNear(), 1.0f / screen->GetZNear(), 0 };
+	// Fog-only history: RGB inscattering, A opacity. No scene pixels enter it.
+	renderstate->Clear();
+	renderstate->Shader = &FogTemporal;
+	renderstate->Uniforms.Set(uniforms);
+	renderstate->Viewport = { 0, 0, FogRaw.Width, FogRaw.Height };
+	renderstate->SetInputTexture(0, &FogRaw);
+	renderstate->SetInputTexture(1, FogHistory->GetRead());
+	renderstate->SetOutputTexture(FogHistory->GetWrite());
+	renderstate->SetNoBlend();
+	renderstate->Draw();
+	FogHistory->Swap();
+	FogHistoryValid = true;
+
+	// Save the depth sampled at low-res texel centres for bilateral upsampling.
+	renderstate->Clear();
+	renderstate->Shader = &FogDepth;
+	renderstate->Viewport = { 0, 0, FogRaw.Width, FogRaw.Height };
+	renderstate->SetInputTexture(0, &hw_postprocess.customShaders.DepthTexture);
+	renderstate->SetOutputTexture(&FogRawDepth);
+	renderstate->SetNoBlend();
+	renderstate->Draw();
+
+	renderstate->Clear();
+	renderstate->Shader = &FogComposite;
+	renderstate->Uniforms.Set(uniforms);
+	renderstate->Viewport = screen->mScreenViewport;
+	renderstate->SetInputCurrent(0);
+	renderstate->SetInputTexture(1, FogHistory->GetRead());
+	renderstate->SetInputTexture(2, &hw_postprocess.customShaders.DepthTexture);
+	renderstate->SetInputTexture(3, &FogRawDepth);
+	renderstate->SetOutputNext();
+	renderstate->SetNoBlend();
+	renderstate->Draw();
 }
 
 void PPCustomShaderInstance::SetTextures(PPRenderState *renderstate)

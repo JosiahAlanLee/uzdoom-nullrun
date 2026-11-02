@@ -1809,6 +1809,18 @@ class GLDefsParser
 
 					shaderdesc.Textures[textureName] = textureSource;
 				}
+				else if (sc.Compare("foglayer"))
+				{
+					shaderdesc.FogLayer = true;
+					shaderdesc.NeedsDepth = true;
+				}
+				else if (sc.Compare("resolutionscale"))
+				{
+					sc.MustGetFloat();
+					shaderdesc.ResolutionScale = sc.Float;
+					if (sc.Float != 1.0 && sc.Float != 0.5)
+						sc.ScriptError("ResolutionScale must be 1 or 0.5");
+				}
 				else if (sc.Compare("needsdepth"))
 				{
 					shaderdesc.NeedsDepth = true;
@@ -1823,6 +1835,8 @@ class GLDefsParser
 				}
 			}
 
+			if (shaderdesc.ResolutionScale != 1.0f && !shaderdesc.FogLayer)
+				sc.ScriptError("ResolutionScale requires FogLayer");
 			if (shaderdesc.NeedsDepth && shaderdesc.Target.Compare("beforebloom") != 0)
 				sc.ScriptError("NeedsDepth requires the beforebloom target");
 			if (shaderdesc.NeedsDepth)

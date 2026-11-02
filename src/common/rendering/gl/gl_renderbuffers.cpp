@@ -34,6 +34,8 @@
 
 #include <random>
 
+CVAR(Bool, gl_pp_timing, false, 0);
+extern bool gpuStatActive;
 EXTERN_CVAR(Int, gl_debug_level)
 CVAR(Int, gl_multisample, 1, CVAR_ARCHIVE|CVAR_GLOBALCONFIG);
 
@@ -975,8 +977,32 @@ void GLPPRenderState::Draw()
 	if (timeGameLoc != -1)
 		glUniform1f(timeGameLoc, TimeGame);
 
-	// Draw the screen quad
+	// Optional diagnostic: asynchronous per-pass GPU elapsed time, no readback stall.
+	struct PendingTime { GLuint Query; FString Name; };
+	static std::vector<PendingTime> pendingTimes;
+	for (auto it = pendingTimes.begin(); it != pendingTimes.end(); )
+	{
+		GLint available = 0;
+		glGetQueryObjectiv(it->Query, GL_QUERY_RESULT_AVAILABLE, &available);
+		if (!available) { ++it; continue; }
+		GLuint64 nanos = 0;
+		glGetQueryObjectui64v(it->Query, GL_QUERY_RESULT, &nanos);
+		Printf("PPGPU %s %.6f ms\n", it->Name.GetChars(), double(nanos) / 1000000.0);
+		glDeleteQueries(1, &it->Query);
+		it = pendingTimes.erase(it);
+	}
+	GLuint timer = 0;
+	if (gl_pp_timing && !gpuStatActive)
+	{
+		glGenQueries(1, &timer);
+		glBeginQuery(GL_TIME_ELAPSED, timer);
+	}
 	GLRenderer->RenderScreenQuad();
+	if (timer)
+	{
+		glEndQuery(GL_TIME_ELAPSED);
+		pendingTimes.push_back({ timer, Shader->FragmentShader });
+	}
 
 	// Advance to next PP texture if our output was sent there
 	if (Output.Type == PPTextureType::NextPipelineTexture)
