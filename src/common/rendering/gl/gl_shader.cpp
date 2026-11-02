@@ -787,6 +787,10 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	if (lightmapindex != -1) glUniform1i(lightmapindex, 17);
 
 	glUseProgram(0);
+    // Loading-screen draws can have cached a material shader while incremental
+    // compilation temporarily binds other programs. Keep the manager's cache
+    // in sync with the actual unbound program, even with no custom materials.
+    GLRenderer->mShaderManager->SetActiveShader(nullptr);
 	return true;
 }
 
