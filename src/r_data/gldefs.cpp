@@ -1,3 +1,4 @@
+#include "simtexture.h"
 /*
 ** gldefs.cpp
 **
@@ -240,6 +241,7 @@ static const char *CoreKeywords[]=
    "material",
    "lightsizefactor",
    "colorization",
+   "simulationtexture",
    nullptr
 };
 
@@ -265,6 +267,7 @@ enum
    TAG_MATERIAL,
    TAG_LIGHTSIZEFACTOR,
    TAG_COLORIZATION,
+   TAG_SIMTEXTURE,
 };
 
 //==========================================================================
@@ -2163,6 +2166,9 @@ public:
 					if (cls) GetDefaultByType(cls)->renderflags |= RF_NEVERFULLBRIGHT;
 					*/
 				}
+				break;
+			case TAG_SIMTEXTURE:
+				SimTextures::Parse(sc);
 				break;
 			case TAG_COLORIZATION:
 				ParseColorization(sc);
