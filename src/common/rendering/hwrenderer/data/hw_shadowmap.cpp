@@ -56,6 +56,33 @@ int IShadowMap::LightsShadowmapped;
 
 CVAR(Bool, gl_light_shadowmap, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 
+// Wishlist item 22a: fold actor columns into the 2D shadow map so creatures
+// cast shadows through designated lights ("see the shadow before the
+// creature"). Off by default: with the cvar off the caster list is empty, the
+// shader loop has zero iterations and the CPU shadow test does no extra work.
+CVAR(Bool, gl_light_shadowmap_actors, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+
+// Include the camera's own body (the first-person player) as a caster.
+// Off by default: a bodiless wedge of shadow following the camera reads as a
+// bug. Turn on for chasecam/mirror shots where the player's body is visible.
+CVAR(Bool, gl_light_shadowmap_actors_self, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+
+// Search radius around the camera, in map units, for actor casters. Shadows
+// from farther casters are invisible in the Null Run fog anyway; the default
+// keeps the per-frame blockmap scan to about a thousand blocks.
+CUSTOM_CVAR(Float, gl_light_shadowmap_actorsdist, 2048.0, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+{
+	if (self < 0.0f)
+		self = 0.0f;
+	else if (self > 16384.0f)
+		self = 16384.0f;
+}
+
+// Use the actor's render-scaled radius for the column instead of the physical
+// collision radius. Off by default: a sprite's render radius can be much wider
+// than its body and makes the column shadow too fat.
+CVAR(Bool, gl_light_shadowmap_actors_renderradius, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+
 ADD_STAT(shadowmap)
 {
 	FString out;
@@ -84,7 +111,7 @@ CUSTOM_CVAR(Int, gl_shadowmap_quality, 1024, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 bool IShadowMap::ShadowTest(const DVector3 &lpos, const DVector3 &pos)
 {
 	if (mAABBTree && gl_light_shadowmap)
-		return mAABBTree->RayTest(lpos, pos) >= 1.0f;
+		return mAABBTree->RayTest(lpos, pos, mCasters.Data(), mCasters.Size() / 4) >= 1.0f;
 	else
 		return true;
 }
@@ -116,6 +143,14 @@ void IShadowMap::UploadLights()
 		mLightList = screen->CreateDataBuffer(LIGHTLIST_BINDINGPOINT, true, false);
 
 	mLightList->SetData(sizeof(float) * mLights.Size(), &mLights[0], BufferUsageType::Stream);
+
+	if (mCasterList == nullptr)
+		mCasterList = screen->CreateDataBuffer(LIGHTCASTERS_BINDINGPOINT, true, false);
+
+	// The caster list may legitimately be empty (gl_light_shadowmap_actors off):
+	// upload a zero-sized buffer then, and the shadowmap shader's loop over
+	// ActorCasterCount does nothing.
+	mCasterList->SetData(sizeof(float) * mCasters.Size(), mCasters.Size() ? &mCasters[0] : nullptr, BufferUsageType::Stream);
 }
 
 
@@ -143,6 +178,7 @@ void IShadowMap::UploadAABBTree()
 void IShadowMap::Reset()
 {
 	delete mLightList; mLightList = nullptr;
+	delete mCasterList; mCasterList = nullptr;
 	delete mNodesBuffer; mNodesBuffer = nullptr;
 	delete mLinesBuffer; mLinesBuffer = nullptr;
 }

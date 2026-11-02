@@ -65,7 +65,11 @@ protected:
 
 public:
 	// Shoot a ray from ray_start to ray_end and return the closest hit as a fractional value between 0 and 1. Returns 1 if no line was hit.
-	double RayTest(const DVector3 &ray_start, const DVector3 &ray_end);
+	//
+	// If casters is non-null, circle casters (actor columns, wishlist item 22a) are folded into the result.
+	// Each caster is a group of four floats (x, y, radius, unused), matching the layout of the GPU buffer.
+	// For each circle the far ray/circle intersection is used (see RayTest in hw_aabbtree.cpp for why).
+	double RayTest(const DVector3 &ray_start, const DVector3 &ray_end, const float *casters = nullptr, int caster_count = 0);
 
 	const void *Nodes() const { return nodes.Data(); }
 	const void *Lines() const { return treelines.Data(); }
