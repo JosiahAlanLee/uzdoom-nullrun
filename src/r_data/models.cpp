@@ -315,22 +315,25 @@ void RenderHUDModel(FModelRenderer *renderer, DPSprite *psp, FVector3 translatio
 
 double getCurrentFrame(const ModelAnim &anim, double tic, bool *looped)
 {
-	if(anim.framerate <= 0) return anim.startFrame;
+	if (looped) *looped = false;
+	// Frame bounds are inclusive. An N-key loop has N intervals, including
+	// interpolation from its final key back to loopFrame. Non-looping clips
+	// stop on their final key. Nonpositive rates hold the starting pose.
+	if (anim.framerate <= 0 || anim.lastFrame < anim.firstFrame) return anim.startFrame;
 
-	double frame = ((tic - anim.startTic) / GameTicRate) * anim.framerate; // position in frames
-
+	double frame = max(0.0, ((tic - anim.startTic) / GameTicRate) * anim.framerate);
 	double duration = double(anim.lastFrame) - anim.startFrame;
-
-	if((anim.flags & MODELANIM_LOOP) && frame >= duration)
+	if (anim.flags & MODELANIM_LOOP)
 	{
-		if(looped) *looped = true;
-		frame = frame - duration;
-		return fmod(frame, anim.lastFrame - anim.loopFrame) + anim.loopFrame;
+		const int loopStart = clamp(anim.loopFrame, anim.firstFrame, anim.lastFrame);
+		if (frame >= duration + 1.0)
+		{
+			if (looped) *looped = true;
+			return fmod(frame - (duration + 1.0), double(anim.lastFrame) - loopStart + 1.0) + loopStart;
+		}
+		return frame + anim.startFrame;
 	}
-	else
-	{
-		return min(frame, duration) + anim.startFrame;
-	}
+	return min(frame, duration) + anim.startFrame;
 }
 
 void calcFrame(const ModelAnim &anim, double tic, ModelAnimFrameInterp &inter)
@@ -348,7 +351,8 @@ void calcFrame(const ModelAnim &anim, double tic, ModelAnimFrameInterp &inter)
 	int startFrame = (looped ? anim.loopFrame : anim.startFrame);
 
 	if(inter.frame1 < startFrame) inter.frame1 = anim.lastFrame;
-	if(inter.frame2 > anim.lastFrame) inter.frame2 = startFrame;
+	if(inter.frame2 > anim.lastFrame) inter.frame2 = (anim.flags & MODELANIM_LOOP)
+		? clamp(anim.loopFrame, anim.firstFrame, anim.lastFrame) : anim.lastFrame;
 }
 
 void calcFrames(const ModelAnim &curAnim, double tic, ModelAnimFrameInterp &to, float &inter)
