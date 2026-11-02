@@ -8,13 +8,14 @@ functions=s[s.index('double getCurrentFrame('):s.index('CalcModelFrameInfo CalcM
 h=(root/'src/common/models/bonecomponents.h').read_text()
 struct=h[h.index('struct ModelAnim\n'):h.index('static_assert(sizeof(ModelAnim)')]
 interp=h[h.index('struct ModelAnimFrameInterp\n'):h.index('struct ModelAnimFramePrecalculatedIQM')]
+flags=h[h.index('enum EModelAnimFlags'):h.index('FQuaternion InterpolateQuat')]
 code='''#include <algorithm>
 #include <cmath>
 #include <cassert>
 #include <iostream>
 using std::min; using std::max; using std::clamp;
-constexpr int MODELANIM_NONE=0, MODELANIM_LOOP=1, GameTicRate=35;
-'''+struct+interp+functions+'''
+constexpr int GameTicRate=35;
+'''+flags+struct+interp+functions+'''
 void sample(ModelAnim a,double key,int f1,int f2,double fraction) {
  ModelAnimFrameInterp out; calcFrame(a,a.startTic+key*35/a.framerate,out);
  assert(out.frame1==f1 && out.frame2==f2);assert(std::isfinite(out.inter));
