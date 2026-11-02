@@ -1,3 +1,5 @@
+#include "gl_simtexture.h"
+#include "r_data/simtexture.h"
 /*
 ** gl_framebuffer.cpp
 **
@@ -86,6 +88,7 @@ OpenGLFrameBuffer::OpenGLFrameBuffer(void *hMonitor, bool fullscreen) :
 
 OpenGLFrameBuffer::~OpenGLFrameBuffer()
 {
+	if (SimTextures::Enabled) ReleaseSimulationTextures();
 	PPResource::ResetAll();
 
 	if (mVertexData != nullptr) delete mVertexData;
@@ -472,6 +475,7 @@ void OpenGLFrameBuffer::SetSaveBuffers(bool yes)
 
 void OpenGLFrameBuffer::BeginFrame()
 {
+	if (SimTextures::Enabled) UpdateSimulationTextures();
 	SetViewportRects(nullptr);
 	mViewpoints->Clear();
 	if (GLRenderer != nullptr)

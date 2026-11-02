@@ -1,0 +1,8 @@
+gameinfo { PlayerClasses = "SurfacePlayer" AddEventHandlers = "SurfaceControls" }
+map MAP01 "Living Surfaces — Plaster and Sludge"
+{
+    levelnum=1
+    sky1="SKY1"
+    music=""
+    nointermission
+}

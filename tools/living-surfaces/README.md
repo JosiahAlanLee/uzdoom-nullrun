@@ -1,9 +1,11 @@
-# Living surfaces: isolated GPU prototype
+# Living surfaces: game proof and research harness
 
-**Not playable. No simulations run inside UZDoom yet.** These are GLSL research
-assets and an EGL validation harness, not an engine feature or a playable proof.
-Do not promote the shader kit into a Null Run build. The engine, GLDEFS parser,
-ZScript API, wall-hit coordinates, savegame format and map are unchanged.
+The engine integration and playable cracks/sludge proof are described in the
+repository root FEATURE-NOTES.md. Build the game PK3 with `make-game.py`.
+
+This directory also retains the earlier **isolated research harness** below.
+Its ABI, snapshots, Spindle approximation and shader-only PK3 are separate from
+the engine integration. Spindle is not included in the playable game PK3.
 
 Run `python -I /absolute/path/tools/living-surfaces/validate.py --output /output/path`
 with numpy, moderngl and EGL/OpenGL 3.3. No window, sound, engine or player config
