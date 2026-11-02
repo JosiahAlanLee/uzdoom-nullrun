@@ -121,6 +121,21 @@ double LevelAABBTree::RayTest(const DVector3 &ray_start, const DVector3 &ray_end
 			// Cheap early-out: skip the circle if its nearest point is beyond the ray end.
 			DVector2 oc(c[0] - raystart.X, c[1] - raystart.Y);
 			double oclen = sqrt(oc | oc);
+
+			// A light inside (or on) a caster's circle belongs to the caster -
+			// a creature's own glow, the player's flashlight. Every ray from
+			// such a light exits the circle within roughly one diameter, so
+			// folding the far exit in would clamp the whole light's reach to
+			// the caster's size and black the light out. Skip the caster for
+			// such lights instead; the carried light then reaches past its
+			// owner, which is what a carried light should do. (The tradeoff:
+			// the owner's column no longer occludes that one light, so things
+			// behind the owner stay lit for it. Acceptable - the light sits
+			// inside the body.) The 1.0 epsilon absorbs float position noise
+			// for a light placed exactly on the circle.
+			if (oclen <= cr + 1.0)
+				continue;
+
 			if (oclen - cr >= raylen)
 				continue;
 

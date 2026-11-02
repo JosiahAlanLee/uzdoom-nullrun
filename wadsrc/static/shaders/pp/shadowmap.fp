@@ -229,6 +229,18 @@ void main()
 
 				vec2 oc = caster.xy - lightpos;
 				float oclen = length(oc);
+
+				// A light inside (or on) a caster's circle belongs to the
+				// caster - a creature's own glow, the player's flashlight.
+				// Every ray from such a light exits the circle within roughly
+				// one diameter, so folding the far exit in would clamp the
+				// whole light's reach to the caster's size and black the
+				// light out. Skip the caster for such lights; the carried
+				// light then reaches past its owner. The 1.0 epsilon absorbs
+				// float position noise for a light exactly on the circle.
+				if (oclen <= cr + 1.0)
+					continue;
+
 				if (oclen - cr >= raylen)
 					continue; // circle entirely beyond the ray end
 

@@ -73,11 +73,17 @@ void CleanSWDrawer()
 // shadowed (see LevelAABBTree::RayTest and shadowmap.fp).
 //
 // Actors are found through the blockmap (actors are linked into blockmap
-// blocks, not subsectors), within a fixed radius around the camera. Only
-// actors that may cast a sprite shadow participate: monsters and players by
-// default, any other actor if flagged RF_CASTSPRITESHADOW, none if
-// RF_NOSPRITESHADOW - the same flags that gate the native blob shadow, so
-// decorations are excluded unless flagged.
+// blocks, not subsectors), within gl_light_shadowmap_actorsdist map units
+// around the camera. Positions use the same tic-fraction interpolation as
+// sprite drawing (InterpolatedPosition), so the columns glide at render
+// rate instead of stepping at the playsim's 35 Hz. Only actors that may cast
+// a sprite shadow participate: monsters and players by default, any other
+// actor if flagged RF_CASTSPRITESHADOW, none if RF_NOSPRITESHADOW - the same
+// flags that gate the native blob shadow, so decorations are excluded unless
+// flagged. The camera actor itself is excluded unless
+// gl_light_shadowmap_actors_self is set. The column radius is the physical
+// collision radius unless gl_light_shadowmap_actors_renderradius opts into
+// the render-scaled radius.
 //
 //===========================================================================
 
@@ -89,20 +95,28 @@ static bool ActorCastsShadowColumn(AActor *mo)
 	return (mo->flags3 & MF3_ISMONSTER) || mo->player != nullptr;
 }
 
-static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActor *camera)
+struct CasterCandidate
+{
+	AActor *actor;
+	DVector3 pos;
+	double dist2;
+};
+
+static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActor *camera, double ticFrac)
 {
 	static const unsigned int MAX_CASTERS = 32;
-	static const double SEARCH_RADIUS = 8192.0;
 
-	double camx = camera->X();
-	double camy = camera->Y();
+	DVector3 campos = camera->InterpolatedPosition(ticFrac);
+	double camx = campos.X;
+	double camy = campos.Y;
 
+	double searchRadius = gl_light_shadowmap_actorsdist;
 	FBlockmap &blockmap = Level->blockmap;
 	int startX = blockmap.GetBlockX(camx);
 	int startY = blockmap.GetBlockY(camy);
-	int blocks = (int)ceil(SEARCH_RADIUS / FBlockmap::MAPBLOCKUNITS);
+	int blocks = (int)ceil(searchRadius / FBlockmap::MAPBLOCKUNITS);
 
-	TArray<AActor *> candidates;
+	TArray<CasterCandidate> candidates;
 	std::unordered_set<AActor *> seen;
 
 	// A big actor is linked into several blocks, so the same actor can show up
@@ -115,12 +129,16 @@ static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActo
 			for (FBlockNode *node = blockmap.blocklinks[by * blockmap.bmapwidth + bx]; node != nullptr; node = node->NextActor)
 			{
 				AActor *mo = node->Me;
-				if (mo == nullptr || !ActorCastsShadowColumn(mo) || !seen.insert(mo).second) continue;
+				if (mo == nullptr || !ActorCastsShadowColumn(mo)) continue;
+				if (mo == camera && !gl_light_shadowmap_actors_self) continue;
+				if (!seen.insert(mo).second) continue;
 
-				double dx = mo->X() - camx;
-				double dy = mo->Y() - camy;
-				if (dx * dx + dy * dy <= SEARCH_RADIUS * SEARCH_RADIUS)
-					candidates.Push(mo);
+				DVector3 mopos = mo->InterpolatedPosition(ticFrac);
+				double dx = mopos.X - camx;
+				double dy = mopos.Y - camy;
+				double dist2 = dx * dx + dy * dy;
+				if (dist2 <= searchRadius * searchRadius)
+					candidates.Push({ mo, mopos, dist2 });
 			}
 		}
 	}
@@ -131,29 +149,25 @@ static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActo
 	// lists) costs more than it is worth at this point.
 	if (candidates.Size() > MAX_CASTERS)
 	{
-		std::sort(candidates.Data(), candidates.Data() + candidates.Size(), [&](AActor *a, AActor *b)
-			{
-				double adx = a->X() - camx;
-				double ady = a->Y() - camy;
-				double bdx = b->X() - camx;
-				double bdy = b->Y() - camy;
-				return adx * adx + ady * ady < bdx * bdx + bdy * bdy;
-			});
+		std::sort(candidates.Data(), candidates.Data() + candidates.Size(),
+			[](const CasterCandidate &a, const CasterCandidate &b) { return a.dist2 < b.dist2; });
 		candidates.Resize(MAX_CASTERS);
 	}
 
 	sm->SetActorCasterCount(candidates.Size());
 	for (unsigned int i = 0; i < candidates.Size(); i++)
 	{
-		AActor *mo = candidates[i];
+		const CasterCandidate &candidate = candidates[i];
+		AActor *mo = candidate.actor;
 		// Floats, like the light list: the shadow map only stores relative
 		// 2D distances, and the GPU path works in floats anyway.
-		sm->SetActorCaster(i, (float)mo->X(), (float)mo->Y(), (float)mo->RenderRadius());
+		float cradius = gl_light_shadowmap_actors_renderradius ? (float)mo->RenderRadius() : (float)mo->radius;
+		sm->SetActorCaster(i, (float)candidate.pos.X, (float)candidate.pos.Y, cradius);
 	}
 }
 
 
-void CollectLights(FLevelLocals* Level, AActor* camera)
+void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 {
 	IShadowMap* sm = &screen->mShadowMap;
 	int lightindex = 0;
@@ -187,7 +201,7 @@ void CollectLights(FLevelLocals* Level, AActor* camera)
 	// (CPU RayTest and shadowmap.fp) skip the circle tests entirely.
 	if (gl_light_shadowmap_actors && camera != nullptr)
 	{
-		CollectActorShadowCasters(sm, Level, camera);
+		CollectActorShadowCasters(sm, Level, camera, ticFrac);
 	}
 	else
 	{
@@ -211,8 +225,9 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	if (mainview && toscreen && !(camera->Level->flags3 & LEVEL3_NOSHADOWMAP) && camera->Level->HasDynamicLights && gl_light_shadowmap && screen->allowSSBO() && (screen->hwcaps & RFL_SHADER_STORAGE_BUFFER))
 	{
 		screen->SetAABBTree(camera->Level->aabbTree);
+		double ticFrac = mainvp.TicFrac;
 		screen->mShadowMap.SetCollectLights([=] {
-			CollectLights(camera->Level, camera);
+			CollectLights(camera->Level, camera, ticFrac);
 		});
 		screen->UpdateShadowMap();
 	}
