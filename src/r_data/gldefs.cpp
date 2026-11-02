@@ -1809,6 +1809,10 @@ class GLDefsParser
 
 					shaderdesc.Textures[textureName] = textureSource;
 				}
+				else if (sc.Compare("needsdepth"))
+				{
+					shaderdesc.NeedsDepth = true;
+				}
 				else if (sc.Compare("enabled"))
 				{
 					shaderdesc.Enabled = true;
@@ -1819,6 +1823,16 @@ class GLDefsParser
 				}
 			}
 
+			if (shaderdesc.NeedsDepth && shaderdesc.Target.Compare("beforebloom") != 0)
+				sc.ScriptError("NeedsDepth requires the beforebloom target");
+			if (shaderdesc.NeedsDepth)
+			{
+				for (const char *name : { "DepthTexture", "DepthLinearize", "DepthViewport", "DepthInverseViewProjection" })
+				{
+					if (shaderdesc.Uniforms.CheckKey(name) || shaderdesc.Textures.CheckKey(name))
+						sc.ScriptError("NeedsDepth reserves '%s'", name);
+				}
+			}
 			PostProcessShaders.Push(shaderdesc);
 		}
 		else

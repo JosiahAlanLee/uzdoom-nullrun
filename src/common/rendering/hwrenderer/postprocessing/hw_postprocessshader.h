@@ -58,6 +58,7 @@ struct PostProcessShader
 
 	FString Name;
 	bool Enabled = false;
+	bool NeedsDepth = false;
 
 	TMap<FString, PostProcessUniformValue> Uniforms;
 	TMap<FString, FString> Textures;

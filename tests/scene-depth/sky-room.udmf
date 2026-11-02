@@ -1,0 +1,15 @@
+namespace="ZDoom";
+sector { heightfloor=0; heightceiling=128; texturefloor="FLOOR0_1"; textureceiling="F_SKY1"; lightlevel=192; }
+vertex { x=-512; y=-512; }
+vertex { x=-512; y=512; }
+vertex { x=512; y=512; }
+vertex { x=512; y=-512; }
+sidedef { sector=0; texturemiddle="STARTAN3"; }
+linedef { v1=0; v2=1; sidefront=0; blocking=true; }
+sidedef { sector=0; texturemiddle="STARTAN3"; }
+linedef { v1=1; v2=2; sidefront=1; blocking=true; }
+sidedef { sector=0; texturemiddle="STARTAN3"; }
+linedef { v1=2; v2=3; sidefront=2; blocking=true; }
+sidedef { sector=0; texturemiddle="STARTAN3"; }
+linedef { v1=3; v2=0; sidefront=3; blocking=true; }
+thing { x=0; y=0; type=1; angle=90; skill1=true; skill2=true; skill3=true; skill4=true; skill5=true; single=true; }

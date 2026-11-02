@@ -900,6 +900,48 @@ void PPShadowMap::Update(PPRenderState* renderstate)
 
 CVAR(Bool, gl_custompost, true, 0)
 
+bool PPCustomShaders::NeedsDepth() const
+{
+	// Vulkan needs separate clip-coordinate validation before exposing this API.
+	if (gl_custompost && !screen->IsVulkan())
+	{
+		for (const auto &shader : PostProcessShaders)
+		{
+			if (shader.Enabled && shader.NeedsDepth) return true;
+		}
+	}
+	return false;
+}
+
+void PPCustomShaders::SetSceneMatrices(const VSMatrix &projection, const VSMatrix &view)
+{
+	auto viewProjection = projection;
+	viewProjection.multMatrix(view);
+	viewProjection.inverseMatrix(DepthInverseViewProjection);
+}
+
+void PPCustomShaders::ResolveDepth(PPRenderState *renderstate)
+{
+	if (!NeedsDepth()) return;
+	const auto &viewport = screen->mScreenViewport;
+	if (DepthTexture.Width != viewport.width || DepthTexture.Height != viewport.height)
+		DepthTexture = { viewport.width, viewport.height, PixelFormat::R32f };
+
+	LinearDepthUniforms uniforms = {};
+	uniforms.InverseDepthRangeA = 1.0f;
+	uniforms.Scale = { 1.0f, 1.0f };
+	uniforms.Offset = { 0.0f, 0.0f };
+	renderstate->Clear();
+	renderstate->Shader = gl_multisample > 1 ? &DepthCopyMS : &DepthCopy;
+	renderstate->Uniforms.Set(uniforms);
+	renderstate->Viewport = { 0, 0, viewport.width, viewport.height };
+	renderstate->SetInputSceneDepth(0);
+	renderstate->SetInputSceneColor(1);
+	renderstate->SetOutputTexture(&DepthTexture);
+	renderstate->SetNoBlend();
+	renderstate->Draw();
+}
+
 void PPCustomShaders::Run(PPRenderState *renderstate, FString target)
 {
 	if (!gl_custompost)
@@ -918,7 +960,8 @@ void PPCustomShaders::Run(PPRenderState *renderstate, FString target)
 
 	for (auto &shader : mShaders)
 	{
-		if (shader->Desc->Target == target && shader->Desc->Enabled)
+		if (shader->Desc->Target == target && shader->Desc->Enabled &&
+			(!shader->Desc->NeedsDepth || !screen->IsVulkan()))
 		{
 			shader->Run(renderstate);
 		}
@@ -981,6 +1024,12 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 		default: break;
 		}
 	}
+	if (Desc->NeedsDepth)
+	{
+		AddUniformField(offset, "DepthLinearize", UniformType::Vec2, sizeof(float) * 2);
+		AddUniformField(offset, "DepthViewport", UniformType::Vec4, sizeof(float) * 4);
+		AddUniformField(offset, "DepthInverseViewProjection", UniformType::Mat4, sizeof(float) * 16, 16);
+	}
 	UniformStructSize = ((int)offset + 15) / 16 * 16;
 
 	// Build the input textures
@@ -1010,6 +1059,12 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 
 	LastInputTextureBinding = binding;
 	uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D LastInputTexture;\n", LastInputTextureBinding);
+
+	if (Desc->NeedsDepth)
+	{
+		DepthTextureBinding = binding + 1;
+		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D DepthTexture;\n", DepthTextureBinding);
+	}
 
 	FString prolog;
 	prolog += uniformTextures;
@@ -1082,6 +1137,9 @@ void PPCustomShaderInstance::SetTextures(PPRenderState *renderstate)
 			textureIndex++;
 		}
 	}
+
+	if (Desc->NeedsDepth)
+		renderstate->SetInputTexture(DepthTextureBinding, &hw_postprocess.customShaders.DepthTexture);
 
 	if (LastInputTexture && *LastInputTexture && LastInputTextureBinding >= 0)
 	{
@@ -1166,6 +1224,18 @@ void PPCustomShaderInstance::SetUniforms(PPRenderState *renderstate)
 		memcpy(&uniforms[timeGameOffset->second], &renderstate->TimeGame, sizeof(float));
 	}
 
+	if (Desc->NeedsDepth)
+	{
+		float linearize[2] = { 1.0f / screen->GetZFar() - 1.0f / screen->GetZNear(), 1.0f / screen->GetZNear() };
+		memcpy(&uniforms[FieldOffset["DepthLinearize"]], linearize, sizeof(linearize));
+		auto scale = screen->SceneScale();
+		auto offset = screen->SceneOffset();
+		float viewport[4] = { scale.X, scale.Y, offset.X, offset.Y };
+		memcpy(&uniforms[FieldOffset["DepthViewport"]], viewport, sizeof(viewport));
+		float inverse[16];
+		hw_postprocess.customShaders.DepthInverseViewProjection.copy(inverse);
+		memcpy(&uniforms[FieldOffset["DepthInverseViewProjection"]], inverse, sizeof(inverse));
+	}
 	renderstate->Uniforms.Data = uniforms;
 }
 
@@ -1182,7 +1252,8 @@ void PPCustomShaderInstance::AddUniformField(size_t &offset, const FString &name
 	Fields.push_back({ chars, type, offset });
 	offset += fieldsize;
 
-	if (fieldsize != alignment) // Workaround for buggy OpenGL drivers that does not do std140 layout correctly for vec3
+	// Matrices can be larger than their alignment; only pad undersized fields.
+	if (fieldsize < alignment) // Workaround for buggy OpenGL drivers that does not do std140 layout correctly for vec3
 	{
 		name2 = std::make_unique<FString>(name + "_F39350FF12DE_padding");
 		chars = name2->GetChars();
@@ -1195,6 +1266,7 @@ void PPCustomShaderInstance::AddUniformField(size_t &offset, const FString &name
 
 void Postprocess::Pass1(PPRenderState* state, int fixedcm, int sceneWidth, int sceneHeight)
 {
+	customShaders.ResolveDepth(state);
 	exposure.Render(state, sceneWidth, sceneHeight);
 	customShaders.Run(state, "beforebloom");
 	bloom.RenderBloom(state, sceneWidth, sceneHeight, fixedcm);

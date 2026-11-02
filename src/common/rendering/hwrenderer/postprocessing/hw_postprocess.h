@@ -26,6 +26,7 @@
 #include <memory>
 #include <map>
 #include "intrect.h"
+#include "matrix.h"
 
 #include "hwrenderer/postprocessing/hw_postprocessshader.h"
 
@@ -853,6 +854,7 @@ private:
 
 	std::unique_ptr<PPPersistentBuffer> *LastInputTexture;
 	int LastInputTextureBinding = -1;
+	int DepthTextureBinding = -1;
 };
 
 class PPCustomShaders
@@ -860,9 +862,17 @@ class PPCustomShaders
 public:
 	void Run(PPRenderState *renderstate, FString target);
 	void UpdateLastInputTexture(PPRenderState *renderstate);
+	bool NeedsDepth() const;
+	void SetSceneMatrices(const VSMatrix &projection, const VSMatrix &view);
+	void ResolveDepth(PPRenderState *renderstate);
+
+	PPTexture DepthTexture;
+	VSMatrix DepthInverseViewProjection = VSMatrix(1);
 
 private:
 	void CreateShaders();
+	PPShader DepthCopy = { "shaders/pp/customdepth.fp", "", LinearDepthUniforms::Desc() };
+	PPShader DepthCopyMS = { "shaders/pp/customdepth.fp", "#define MULTISAMPLE\n", LinearDepthUniforms::Desc() };
 
 	std::vector<std::unique_ptr<PPCustomShaderInstance>> mShaders;
 	std::unique_ptr<PPPersistentBuffer> mLastInputTexture;

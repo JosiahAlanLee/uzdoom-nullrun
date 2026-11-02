@@ -41,6 +41,7 @@
 #include "hwrenderer/scene/hw_clipper.h"
 #include "hwrenderer/scene/hw_portal.h"
 #include "hw_vrmodes.h"
+#include "hwrenderer/postprocessing/hw_postprocess.h"
 
 EXTERN_CVAR(Bool, cl_capfps)
 extern bool NoInterpolateView;
@@ -162,6 +163,10 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		// Stereo mode specific viewpoint adjustment
 		vp.Pos += eye.GetViewShift(vp.HWAngles.Yaw.Degrees());
 		di->SetupView(RenderState, vp.Pos.X, vp.Pos.Y, vp.Pos.Z, false, false);
+
+		// Capture the main eye matrices before portals and HUD drawing change state.
+		if (mainview && hw_postprocess.customShaders.NeedsDepth())
+			hw_postprocess.customShaders.SetSceneMatrices(di->VPUniforms.mProjectionMatrix, di->VPUniforms.mViewMatrix);
 
 		di->ProcessScene(toscreen);
 
