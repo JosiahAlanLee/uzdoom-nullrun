@@ -901,6 +901,40 @@ private:
 	int mLastHeight = 0;
 };
 
+// Convex BSP liquid prisms, in renderer coordinates (Doom X, Z, Y).
+struct WaterUniforms
+{
+ float InverseViewProjection[16];
+ FVector4 Camera;
+ FVector4 DepthViewport;
+ int VolumeCount;
+ float Density;
+ float Padding0, Padding1;
+ static std::vector<UniformFieldDesc> Desc()
+ {
+  return {
+   { "InverseViewProjection", UniformType::Mat4, offsetof(WaterUniforms, InverseViewProjection) },
+   { "Camera", UniformType::Vec4, offsetof(WaterUniforms, Camera) },
+   { "DepthViewport", UniformType::Vec4, offsetof(WaterUniforms, DepthViewport) },
+   { "VolumeCount", UniformType::Int, offsetof(WaterUniforms, VolumeCount) },
+   { "Density", UniformType::Float, offsetof(WaterUniforms, Density) }
+  };
+ }
+};
+
+class PPWater
+{
+public:
+ bool Enabled() const;
+ void SetVolumes(const std::vector<float> &data, int count, const FVector4 &camera);
+ void Render(PPRenderState *state);
+private:
+ WaterUniforms Uniforms = {};
+ std::vector<float> VolumeData;
+ PPTexture Volumes;
+ PPShader Shader = { "shaders/pp/water.fp", "", WaterUniforms::Desc() };
+};
+
 class PPShadowMap
 {
 public:
@@ -927,6 +961,7 @@ public:
 	PPAmbientOcclusion ssao;
 	PPPresent present;
 	PPShadowMap shadowmap;
+	PPWater water;
 	PPCustomShaders customShaders;
 
 

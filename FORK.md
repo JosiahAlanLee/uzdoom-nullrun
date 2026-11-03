@@ -62,3 +62,14 @@ Before publishing, rebase/cherry-pick this small feature onto the real upstream 
 ## Fog v2 follow-up
 
 The opt-in `FogLayer` path now gives beforebloom shaders independent RGBA16F fog-only history, EMA and luminance/opacity limits, plus 1×/½× resolution with depth-aware upsampling. It never applies the temporal limiter to scene colour. The example ports Argon's reviewed closed-form height fog, cone-clipped shafts, HG, IGN and 3D curl density, with designated-light uniforms sent by ZScript. See [tests/fog-v2/README.md](tests/fog-v2/README.md) for the complete contract, math corrections, native proof, measured GPU cost and limitations. Older v1 fixtures remain unchanged.
+
+## #25: liquid depth and underwater absorption (OpenGL, opt in)
+
+`gl_water` defaults off. Swimmable 3D floors, underwater height-transfer sectors
+and underwater sectors supply convex liquid prisms. A scene-depth postpass
+integrates their optical lengths, applies wavelength-dependent extinction and
+black-green inscattering, and adds a continuous analytic normal/Fresnel sheen
+at exposed top surfaces. Shallow geometry remains readable; deep water loses
+the bottom. Disabled skips collection and the pass; Vulkan/software use native
+water. Read-only `gl_water_immersion` supplies an interpolated-eye scalar for the
+Pd director. Details, bounds and fixture: `tests/water/README.md`.

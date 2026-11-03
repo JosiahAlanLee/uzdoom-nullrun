@@ -16,6 +16,9 @@
 */
 
 #include "gi.h"
+#include "r_defs.h"
+#include "p_3dfloors.h"
+#include "g_levellocals.h"
 #include "a_dynlight.h"
 #include "m_png.h"
 #include "doomstat.h"
@@ -49,6 +52,89 @@
 
 EXTERN_CVAR(Bool, cl_capfps)
 extern bool NoInterpolateView;
+
+// Camera immersion is a render-local read-only hook for the Pd director. It
+// deliberately follows the interpolated eye, rather than the actor's feet.
+CVAR(Float, gl_water_immersion, 0.0f, CVAR_NOSET)
+CVAR(Int, gl_water_volumes, 0, CVAR_NOSET)
+CVAR(Bool, gl_water_overflow, false, CVAR_NOSET)
+
+static void SetWaterState(float immersion, int volumes, bool overflow)
+{
+	gl_water_immersion->ForceSet(UCVarValue(immersion), CVAR_Float);
+	gl_water_volumes->ForceSet(UCVarValue(volumes), CVAR_Int);
+	gl_water_overflow->ForceSet(UCVarValue(overflow), CVAR_Bool);
+}
+
+static void CollectWater(FLevelLocals *Level, const DVector3 &eye)
+{
+	std::vector<float> data;
+	int count = 0;
+	float immersion = 0;
+	bool overflow = false;
+	auto row = [&](double x, double y, double z, double w) {
+		data.insert(data.end(), { float(x), float(y), float(z), float(w) });
+	};
+	for (auto &sub : Level->subsectors)
+	{
+		if (sub.numlines < 3 || (sub.flags & (SSECF_DEGENERATE | SSECF_POLYORG | SSECF_HOLE))) continue;
+		auto sector = sub.sector;
+		std::vector<std::pair<const secplane_t*, const secplane_t*>> liquids;
+		for (auto rover : sector->e->XFloor.ffloors)
+		{
+			// Dynamic fragments duplicate the original prism; do not absorb twice.
+			if ((rover->flags & (FF_EXISTS | FF_SWIMMABLE)) != (FF_EXISTS | FF_SWIMMABLE) ||
+				(rover->flags & (FF_SOLID | FF_DYNAMIC))) continue;
+			liquids.emplace_back(rover->top.plane, rover->bottom.plane);
+		}
+		auto hsec = sector->GetHeightSec();
+		if (hsec && (hsec->MoreFlags & SECMF_UNDERWATERMASK))
+			liquids.emplace_back(&hsec->floorplane, &sector->floorplane);
+		else if (sector->MoreFlags & SECMF_UNDERWATER)
+			liquids.emplace_back(&sector->ceilingplane, &sector->floorplane);
+		if (liquids.empty()) continue;
+		DVector2 center(0, 0);
+		for (unsigned i = 0; i < sub.numlines; ++i) center += sub.firstline[i].v1->fPos();
+		center /= double(sub.numlines);
+		for (auto liquid : liquids)
+		{
+			auto top = liquid.first;
+			auto bottom = liquid.second;
+			if (top->ZatPoint(center) <= bottom->ZatPoint(center)) continue;
+			// A whole-frame fallback avoids rendering only part of an oversized pool.
+			if (++count > 256 || sub.numlines > 128 || data.size()/4 + sub.numlines + 3 > 16384)
+			{ data.clear(); count = 0; overflow = true; goto finished; }
+			row(sub.numlines + 2, 0, 0, 0); // plane count followed by top, bottom, sides
+			auto plane = [&](const secplane_t *p, double sign) {
+				const auto &n = p->Normal();
+				double k = n.Z * sign < 0 ? -1 : 1;
+				row(k*n.X, k*n.Z, k*n.Y, k*p->fD());
+			};
+			// All planes face out: inside is dot(plane, vec4(point,1)) <= 0.
+			plane(top, 1);
+			plane(bottom, -1);
+			bool inside = eye.Z <= top->ZatPoint(eye) && eye.Z >= bottom->ZatPoint(eye);
+			for (unsigned i = 0; i < sub.numlines; ++i)
+			{
+				auto a = sub.firstline[i].v1->fPos();
+				auto b = sub.firstline[i].v2->fPos();
+				auto edge = b - a;
+				DVector2 n(edge.Y, -edge.X);
+				double length = n.Length();
+				if (length > 0) n /= length;
+				if (((center - a) | n) > 0) n = -n;
+				double d = -(n | a);
+				row(n.X, 0, n.Y, d);
+				if ((n | DVector2(eye.X, eye.Y)) + d > 0.01) inside = false;
+			}
+			if (inside) immersion = std::max(immersion, float(clamp((top->ZatPoint(eye) - eye.Z) / 8.0, 0.0, 1.0)));
+		}
+	}
+finished:
+	SetWaterState(count ? immersion : 0, count, overflow);
+	hw_postprocess.water.SetVolumes(data, count, FVector4(float(eye.X), float(eye.Z), float(eye.Y), immersion));
+}
+
 
 static SWSceneDrawer *swdrawer;
 
@@ -290,6 +376,12 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		di->SetupView(RenderState, vp.Pos.X, vp.Pos.Y, vp.Pos.Z, false, false);
 
 		// Capture the main eye matrices before portals and HUD drawing change state.
+		if (mainview)
+		{
+			if (hw_postprocess.water.Enabled()) CollectWater(camera->Level, vp.Pos);
+			else SetWaterState(0, 0, false);
+		}
+
 		if (mainview && hw_postprocess.customShaders.NeedsDepth())
 			hw_postprocess.customShaders.SetSceneMatrices(di->VPUniforms.mProjectionMatrix, di->VPUniforms.mViewMatrix);
 
@@ -453,6 +545,7 @@ sector_t* RenderView(player_t* player)
 	sector_t* retsec;
 	if (!V_IsHardwareRenderer())
 	{
+		SetWaterState(0, 0, false);
 		screen->SetActiveRenderTarget();	// only relevant for Vulkan
 
 		if (!swdrawer) swdrawer = new SWSceneDrawer;
