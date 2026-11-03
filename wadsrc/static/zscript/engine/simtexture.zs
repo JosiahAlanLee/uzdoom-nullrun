@@ -9,4 +9,8 @@ struct SimTexture native
     // part: -1 infer, 0 upper, 1 middle, 2 lower (FLineTraceData.LinePart).
     // Unsupported visual portals/heightsec geometry returns false.
     native static bool, Vector2 WallUV(Line hitLine, int side, Vector3 hitPosition, int part = -1);
+    // plane: Sector.floor or Sector.ceiling. UV wraps to [0,1).
+    // Use the sector owning the rendered plane (control sector for 3D floors).
+    // Null sector, invalid plane/texture or non-finite inputs return false, (0,0).
+    native static bool, Vector2 FlatUV(Sector sec, int plane, Vector3 worldPos);
 }

@@ -41,8 +41,8 @@ class SurfacePlayer : DoomPlayer
         Super.Tick();
         if(player && (level.time%3)==0 && Vel.LengthSquared()>1 && pos.z<=floorz+1)
         {
-            // Test map: unrotated, unscaled 512-unit floor. Not a generic flat-UV API.
-            SimTexture.Seed("LSLUDGE",pos.x/512,-pos.y/512,.065,0,.85);
+            let [ok,uv]=SimTexture.FlatUV(CurSector,Sector.floor,pos);
+            if(ok) SimTexture.Seed(TexMan.GetName(CurSector.GetTexture(Sector.floor)),uv.x,uv.y,.065,0,.85);
         }
     }
 }

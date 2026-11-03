@@ -106,3 +106,41 @@ DEFINE_ACTION_FUNCTION(_SimTexture, WallUV)
     if(numret>1) ret[1].SetVector2(uv);
     return std::min(numret,2);
 }
+
+// Match hw_SetPlaneTextureRotation: S1 * T * S2 * R applied to
+// (world X / 64, -world Y / 64), then wrap to the requested texture tile.
+static bool FlatUV(sector_t* sec, int plane, DVector3 pos, DVector2& uv)
+{
+    if (!sec || (plane != sector_t::floor && plane != sector_t::ceiling) ||
+        !std::isfinite(pos.X) || !std::isfinite(pos.Y) || !std::isfinite(pos.Z)) return false;
+    auto texture = TexMan.GetGameTexture(sec->GetTexture(plane), true);
+    if (!texture || !texture->isValid()) return false;
+    const double w = texture->GetDisplayWidth(), h = texture->GetDisplayHeight();
+    if (!(w > 0) || !(h > 0)) return false;
+    // HWSectorPlane stores these values as floats before building the matrix.
+    const float sx = sec->GetXScale(plane), sy = sec->GetYScale(plane);
+    const float ox = sec->GetXOffset(plane), oy = sec->GetYOffset(plane);
+    const float angle = sec->GetAngle(plane).Degrees();
+    if (!std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(ox) ||
+        !std::isfinite(oy) || !std::isfinite(angle)) return false;
+    const DAngle rotation = DAngle::fromDeg(-angle);
+    const double c = rotation.Cos(), s = rotation.Sin();
+    uv.X = sx * ((pos.X * c + pos.Y * s + ox) / w);
+    uv.Y = (texture->isHardwareCanvas() ? -sy : sy) *
+        ((pos.X * s - pos.Y * c + oy) / h);
+    if (!std::isfinite(uv.X) || !std::isfinite(uv.Y)) return false;
+    uv.X -= std::floor(uv.X);
+    uv.Y -= std::floor(uv.Y);
+    return true;
+}
+DEFINE_ACTION_FUNCTION(_SimTexture, FlatUV)
+{
+    PARAM_PROLOGUE; PARAM_POINTER(sec, sector_t); PARAM_INT(plane);
+    PARAM_FLOAT(x); PARAM_FLOAT(y); PARAM_FLOAT(z);
+    DVector2 uv(0, 0);
+    const bool ok = FlatUV(sec, plane, DVector3(x, y, z), uv);
+    if (!ok) uv = DVector2(0, 0);
+    if (numret > 0) ret[0].SetInt(ok);
+    if (numret > 1) ret[1].SetVector2(uv);
+    return std::min(numret, 2);
+}
