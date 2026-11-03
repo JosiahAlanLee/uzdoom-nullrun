@@ -95,6 +95,20 @@ public:
 		return mCasters.Size() / 4;
 	}
 
+	// Four nearest eligible practical point lights, in Doom XYZ. Color.w is
+	// the exact polar-map row; radii/colors come from the live scene lights.
+	float FogPositions[4][4] = {};
+	float FogColors[4][4] = {};
+	float FogDistances[4] = {};
+	void ClearFogLights()
+	{
+		for (int i = 0; i < 4; ++i)
+		{
+			FogDistances[i] = 1.e30f;
+			for (int j = 0; j < 4; ++j) FogPositions[i][j] = FogColors[i][j] = 0;
+		}
+	}
+
 	bool Enabled() const
 	{
 		return mAABBTree != nullptr;

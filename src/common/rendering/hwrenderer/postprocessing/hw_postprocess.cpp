@@ -27,6 +27,7 @@
 #include "hwrenderer/postprocessing/hw_postprocessshader.h"
 #include <random>
 #include "texturemanager.h"
+#include "hw_shadowmap.h"
 
 #include "stats.h"
 
@@ -1032,6 +1033,11 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 		AddUniformField(offset, "DepthViewport", UniformType::Vec4, sizeof(float) * 4);
 		AddUniformField(offset, "DepthInverseViewProjection", UniformType::Mat4, sizeof(float) * 16, 16);
 	}
+	if (Desc->FogLayer) for (int i = 0; i < 4; ++i)
+	{
+		AddUniformField(offset, FStringf("FogLightPosition%d", i), UniformType::Vec4, 16);
+		AddUniformField(offset, FStringf("FogLightColor%d", i), UniformType::Vec4, 16);
+	}
 	UniformStructSize = ((int)offset + 15) / 16 * 16;
 
 	// Build the input textures
@@ -1068,6 +1074,8 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D DepthTexture;\n", DepthTextureBinding);
 	}
 
+	if (Desc->FogLayer)
+		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D FogShadowMap;\n", DepthTextureBinding + 1);
 	FString prolog;
 	prolog += uniformTextures;
 	prolog += pipelineInOut;
@@ -1113,18 +1121,22 @@ void PPCustomShaderInstance::CompositeFog(PPRenderState *renderstate)
 {
 	FogPassUniforms uniforms = { FogHistoryValid ? 1 : 0,
 		1.0f / screen->GetZFar() - 1.0f / screen->GetZNear(), 1.0f / screen->GetZNear(), 0 };
-	// Fog-only history: RGB inscattering, A opacity. No scene pixels enter it.
-	renderstate->Clear();
-	renderstate->Shader = &FogTemporal;
-	renderstate->Uniforms.Set(uniforms);
-	renderstate->Viewport = { 0, 0, FogRaw.Width, FogRaw.Height };
-	renderstate->SetInputTexture(0, &FogRaw);
-	renderstate->SetInputTexture(1, FogHistory->GetRead());
-	renderstate->SetOutputTexture(FogHistory->GetWrite());
-	renderstate->SetNoBlend();
-	renderstate->Draw();
-	FogHistory->Swap();
-	FogHistoryValid = true;
+	if (!Desc->FogNoHistory)
+	{
+		// Fog-only history: RGB inscattering, A opacity. No scene pixels enter it.
+		renderstate->Clear();
+		renderstate->Shader = &FogTemporal;
+		renderstate->Uniforms.Set(uniforms);
+		renderstate->Viewport = { 0, 0, FogRaw.Width, FogRaw.Height };
+		renderstate->SetInputTexture(0, &FogRaw);
+		renderstate->SetInputTexture(1, FogHistory->GetRead());
+		renderstate->SetOutputTexture(FogHistory->GetWrite());
+		renderstate->SetNoBlend();
+		renderstate->Draw();
+		FogHistory->Swap();
+		FogHistoryValid = true;
+
+	}
 
 	// Save the depth sampled at low-res texel centres for bilateral upsampling.
 	renderstate->Clear();
@@ -1140,7 +1152,7 @@ void PPCustomShaderInstance::CompositeFog(PPRenderState *renderstate)
 	renderstate->Uniforms.Set(uniforms);
 	renderstate->Viewport = screen->mScreenViewport;
 	renderstate->SetInputCurrent(0);
-	renderstate->SetInputTexture(1, FogHistory->GetRead());
+	renderstate->SetInputTexture(1, Desc->FogNoHistory ? &FogRaw : FogHistory->GetRead());
 	renderstate->SetInputTexture(2, &hw_postprocess.customShaders.DepthTexture);
 	renderstate->SetInputTexture(3, &FogRawDepth);
 	renderstate->SetOutputNext();
@@ -1196,6 +1208,12 @@ void PPCustomShaderInstance::SetTextures(PPRenderState *renderstate)
 	if (Desc->NeedsDepth)
 		renderstate->SetInputTexture(DepthTextureBinding, &hw_postprocess.customShaders.DepthTexture);
 
+	if (Desc->FogLayer)
+	{
+		if (screen->mShadowMap.Enabled())
+			renderstate->SetInputSpecialType(DepthTextureBinding + 1, PPTextureType::ShadowMap);
+		else renderstate->SetInputTexture(DepthTextureBinding + 1, &hw_postprocess.customShaders.DepthTexture);
+	}
 	if (LastInputTexture && *LastInputTexture && LastInputTextureBinding >= 0)
 	{
 		auto texture = (*LastInputTexture)->GetRead();
@@ -1290,6 +1308,13 @@ void PPCustomShaderInstance::SetUniforms(PPRenderState *renderstate)
 		float inverse[16];
 		hw_postprocess.customShaders.DepthInverseViewProjection.copy(inverse);
 		memcpy(&uniforms[FieldOffset["DepthInverseViewProjection"]], inverse, sizeof(inverse));
+	}
+	if (Desc->FogLayer) for (int i = 0; i < 4; ++i)
+	{
+		float zero[4] = {};
+		auto &sm = screen->mShadowMap;
+		memcpy(&uniforms[FieldOffset[FStringf("FogLightPosition%d", i)]], sm.Enabled() ? sm.FogPositions[i] : zero, 16);
+		memcpy(&uniforms[FieldOffset[FStringf("FogLightColor%d", i)]], sm.Enabled() ? sm.FogColors[i] : zero, 16);
 	}
 	renderstate->Uniforms.Data = uniforms;
 }

@@ -898,6 +898,10 @@ void GLPPRenderState::Draw()
 			buffers->BindSceneNormalTexture(index);
 			break;
 
+		case PPTextureType::ShadowMap:
+			buffers->BindShadowMapTexture(index);
+			break;
+
 		case PPTextureType::SceneDepth:
 			buffers->BindSceneDepthTexture(index);
 			break;

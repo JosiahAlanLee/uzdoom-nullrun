@@ -1,0 +1,10 @@
+HardwareShader PostProcess beforebloom {
+ Name NRAntiShafts Shader "shaders/anti-shafts.fp" 330 FogLayer FogNoHistory ResolutionScale 0.5
+ Uniform vec3 CameraPosition = 0 0 41
+ Uniform float FogFloor = 0
+ Uniform float FogSigma = 0.0022
+ Uniform float FogKnee = 1.8
+ Uniform float FogScatter = 12
+ Uniform vec3 FogColor = 0.022 0.027 0.029
+ Uniform int AntiShafts = 1
+}

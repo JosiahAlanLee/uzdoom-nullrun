@@ -1817,6 +1817,10 @@ class GLDefsParser
 					shaderdesc.FogLayer = true;
 					shaderdesc.NeedsDepth = true;
 				}
+				else if (sc.Compare("fognohistory"))
+				{
+					shaderdesc.FogNoHistory = true;
+				}
 				else if (sc.Compare("resolutionscale"))
 				{
 					sc.MustGetFloat();
@@ -1838,6 +1842,8 @@ class GLDefsParser
 				}
 			}
 
+			if (shaderdesc.FogNoHistory && !shaderdesc.FogLayer)
+				sc.ScriptError("FogNoHistory requires FogLayer");
 			if (shaderdesc.ResolutionScale != 1.0f && !shaderdesc.FogLayer)
 				sc.ScriptError("ResolutionScale requires FogLayer");
 			if (shaderdesc.NeedsDepth && shaderdesc.Target.Compare("beforebloom") != 0)

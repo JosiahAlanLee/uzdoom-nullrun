@@ -172,6 +172,7 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 {
 	IShadowMap* sm = &screen->mShadowMap;
 	int lightindex = 0;
+	sm->ClearFogLights();
 
 	// Todo: this should go through the blockmap in a spiral pattern around the player so that closer lights are preferred.
 	for (auto light = Level->lights; light; light = light->next)
@@ -185,6 +186,30 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 
 			light->mShadowmapIndex = lightindex;
 			sm->SetLight(lightindex, (float)light->X(), (float)light->Y(), (float)light->Z(), light->GetRadius());
+			// Spot and subtractive lights need different scattering contracts.
+			// Exclude carried lights and restricted lights from room fog.
+			if (camera && light->GetRadius() > 1.f && !light->IsSpot() && !light->IsSubtractive() &&
+				!light->DontLightMap() && !light->DontLightOthers() && !light->owned)
+			{
+				float distance = (light->Pos - camera->Pos()).LengthSquared();
+				for (int slot = 0; slot < 4; ++slot) if (distance < sm->FogDistances[slot])
+				{
+					for (int k = 3; k > slot; --k)
+					{
+						sm->FogDistances[k] = sm->FogDistances[k-1];
+						for (int j = 0; j < 4; ++j) {
+							sm->FogPositions[k][j] = sm->FogPositions[k-1][j];
+							sm->FogColors[k][j] = sm->FogColors[k-1][j];
+						}
+					}
+					sm->FogDistances[slot] = distance;
+					float position[4] = {float(light->X()), float(light->Y()), float(light->Z()), light->GetRadius()};
+					float intensity = float(light->GetLightDefIntensity()) / 255.f;
+					float color[4] = {light->GetRed()*intensity, light->GetGreen()*intensity, light->GetBlue()*intensity, float(lightindex)};
+					for (int j = 0; j < 4; ++j) { sm->FogPositions[slot][j] = position[j]; sm->FogColors[slot][j] = color[j]; }
+					break;
+				}
+			}
 			lightindex++;
 		}
 		else
