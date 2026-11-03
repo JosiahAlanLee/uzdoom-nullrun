@@ -188,7 +188,7 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 			sm->SetLight(lightindex, (float)light->X(), (float)light->Y(), (float)light->Z(), light->GetRadius());
 			// Spot and subtractive lights need different scattering contracts.
 			// Exclude carried lights and restricted lights from room fog.
-			if (camera && light->GetRadius() > 1.f && !light->IsSpot() && !light->IsSubtractive() &&
+			if (camera && light->GetRadius() > 2.f && !light->IsSpot() && !light->IsSubtractive() &&
 				!light->DontLightMap() && !light->DontLightOthers() && !light->owned)
 			{
 				float distance = (light->Pos - camera->Pos()).LengthSquared();
