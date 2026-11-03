@@ -5,19 +5,27 @@ vec3 worldAt(vec2 uv, float depth) {
     vec4 p = DepthInverseViewProjection * vec4(q*2.0-1.0, depth*2.0-1.0, 1.0);
     return (p.xyz/p.w).xzy;
 }
+float roomDensity(vec3 p) {
+    float a=clamp((p.x-448.0)/64.0,0.0,1.0);
+    float b=clamp((p.x-1280.0)/64.0,0.0,1.0);
+    return a*a*(3.0-2.0*a)*(1.0-b*b*(3.0-2.0*b));
+}
 float density(vec3 p, vec3 camera) {
     // Fixed world banks plus a low-amplitude camera mist; no time noise or
     // temporal accumulation. A stationary view/light produces identical fog.
     float bank = 1.0 + .24*sin(p.x*.013 + p.y*.009)*cos(p.z*.018);
     float nearMist = .08*exp(-length(p-camera)/72.0);
-    return max(.2, bank + nearMist)*exp(-max(p.z-FogFloor, 0.0)*.003);
+    return roomDensity(p)*max(.2, bank + nearMist)*exp(-max(p.z-FogFloor, 0.0)*.003);
 }
 float opticalDepth(vec3 c, vec3 w, float s) {
     float integral = (5.0*density(c+w*s*.1127016654,c)
                     +8.0*density(c+w*s*.5,c)
                     +5.0*density(c+w*s*.8872983346,c))/18.0;
     // Emergence knee preserves the immediate combat space.
-    float x=s/128.0;
+    float fogDistance=s*(5.0*roomDensity(c+w*s*.1127016654)
+                         +8.0*roomDensity(c+w*s*.5)
+                         +5.0*roomDensity(c+w*s*.8872983346))/18.0;
+    float x=fogDistance/128.0;
     float knee=FogKnee*pow(x,6.0)/(1.0+pow(x,5.0));
     return FogSigma*s*integral + knee;
 }

@@ -29,9 +29,9 @@ class NRAntiShaftController : EventHandler {
   if(level.levelnum!=46){PPShader.SetEnabled("NRAntiShafts",false);return;}
   let p=players[consoleplayer].mo;if(!p)return;
   PPShader.SetUniform3f("NRAntiShafts","CameraPosition",(p.Pos.X,p.Pos.Y,p.Pos.Z+players[consoleplayer].viewheight));
-  double a=clamp((p.Pos.X-448.)/64.,0.,1.);double b=clamp((p.Pos.X-1280.)/64.,0.,1.);double inside=a*a*(3.-2.*a)*(1.-b*b*(3.-2.*b));
-  PPShader.SetEnabled("NRAntiShafts",inside>0.001);
-  PPShader.SetUniform1f("NRAntiShafts","FogSigma",0.0022*inside);
-  PPShader.SetUniform1f("NRAntiShafts","FogKnee",1.8*inside);
+  // Density is masked in world space, including when viewed from a doorway.
+  PPShader.SetEnabled("NRAntiShafts",true);
+  PPShader.SetUniform1f("NRAntiShafts","FogSigma",0.0022);
+  PPShader.SetUniform1f("NRAntiShafts","FogKnee",1.8);
  }
 }

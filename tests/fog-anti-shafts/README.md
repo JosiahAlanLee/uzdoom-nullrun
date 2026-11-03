@@ -17,7 +17,8 @@ not a skeletal silhouette or height-aware shadow map.
 The fixture uses 16 static interleaved samples in each light's view-ray/sphere
 interval, three polar shadow taps, and a smooth 1–7 unit shadow boundary. There
 is no time/frame noise phase. Three-point quadrature integrates static world
-banks plus a small camera-relative near mist. A separate contrast-extinction
+banks plus a small camera-relative near mist. Density is masked to the showcase
+rooms in world space, so doorway views retain haze before the player enters. A separate contrast-extinction
 knee preserves near combat while obscuring distant bodies. These are perceptual
 fog controls, not a multiple-scattering solver.
 
