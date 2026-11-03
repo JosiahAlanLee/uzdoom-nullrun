@@ -776,7 +776,15 @@ vec4 getLightColor(Material material, float fogdist, float fogfactor)
 	//
 	// apply dynamic lights
 	//
-	return vec4(ProcessMaterialLight(material, color.rgb), material.Base.a * vColor.a);
+	vec3 lit = ProcessMaterialLight(material, color.rgb);
+	if ((uModelFeatures & 2) != 0)
+	{
+		vec3 viewdir = normalize(uCameraPos.xyz-pixelpos.xyz);
+		float rim = pow(1.0-clamp(dot(normalize(material.Normal),viewdir),0.0,1.0),4.0);
+		// Restrained achromatic glint, before fog; affects only model fragments.
+		lit += vec3(0.025)*rim;
+	}
+	return vec4(lit, material.Base.a * vColor.a);
 }
 
 //===========================================================================

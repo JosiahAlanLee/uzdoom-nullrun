@@ -73,3 +73,13 @@ at exposed top surfaces. Shallow geometry remains readable; deep water loses
 the bottom. Disabled skips collection and the pass; Vulkan/software use native
 water. Read-only `gl_water_immersion` supplies an interpolated-eye scalar for the
 Pd director. Details, bounds and fixture: `tests/water/README.md`.
+
+## ENGINE 35 / 36: optional IQM DQS and model readability
+
+OpenGL adds default-off `gl_model_dqs` (rigid dual-quaternion blending with
+per-vertex LBS fallback for scale/shear) and `gl_model_readability` (squared
+half-Lambert diffuse plus a bounded, fogged grazing rim). Original PBR/Blinn
+specular lobes and gloss/roughness textures are retained. Other backends keep
+stock rendering. No SSBO binding or asset-format changes. Disabled branches
+retain the original skinning and lighting arithmetic; runtime pixel parity
+must still be measured. See `tests/model-dqs/README.md` for fixtures and limits.

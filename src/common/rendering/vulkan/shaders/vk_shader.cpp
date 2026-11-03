@@ -298,6 +298,9 @@ static const char *shaderBindings = R"(
 		// Blinn glossiness and specular level
 		vec2 uSpecularMaterial;
 
+		// GL-only model features; other backends retain stock skinning and lighting.
+		#define uModelFeatures 0
+
 		// bone animation
 		int uBoneIndexBase;
 

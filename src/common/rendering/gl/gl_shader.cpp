@@ -366,6 +366,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 
 		// bone animation
 		uniform int uBoneIndexBase;
+		uniform int uModelFeatures;
 
 		// Blinn glossiness and specular level
 		uniform vec2 uSpecularMaterial;
@@ -728,6 +729,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	muClipSplit.Init(hShader, "uClipSplit");
 	muLightIndex.Init(hShader, "uLightIndex");
 	muBoneIndexBase.Init(hShader, "uBoneIndexBase");
+	muModelFeatures.Init(hShader, "uModelFeatures");
 	muFogColor.Init(hShader, "uFogColor");
 	muDynLightColor.Init(hShader, "uDynLightColor");
 	muObjectColor.Init(hShader, "uObjectColor");

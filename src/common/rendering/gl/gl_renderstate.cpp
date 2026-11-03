@@ -31,6 +31,9 @@
 #include "hw_clock.h"
 #include "hwrenderer/data/hw_viewpointbuffer.h"
 
+EXTERN_CVAR(Bool, gl_model_dqs)
+EXTERN_CVAR(Bool, gl_model_readability)
+
 namespace OpenGLRenderer
 {
 
@@ -126,6 +129,7 @@ bool FGLRenderState::ApplyShader()
 	activeShader->muAlphaThreshold.Set(mAlphaThreshold);
 	activeShader->muLightIndex.Set(-1);
 	activeShader->muBoneIndexBase.Set(-1);
+	activeShader->muModelFeatures.Set(mModelMatrixEnabled ? ((gl_model_dqs ? 1 : 0) | (gl_model_readability ? 2 : 0)) : 0);
 	activeShader->muClipSplit.Set(mClipSplit);
 	activeShader->muSpecularMaterial.Set(mGlossiness, mSpecularLevel);
 	activeShader->muAddColor.Set(mStreamData.uAddColor);

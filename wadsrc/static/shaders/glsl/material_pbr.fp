@@ -117,12 +117,19 @@ vec3 ProcessMaterialLight(Material material, vec3 ambientLight)
 				float attenuation = linearDistanceAttenuation(lightpos);
 				if (lightspot1.w == 1.0)
 					attenuation *= spotLightAttenuation(lightpos, lightspot1.xyz, lightspot2.x, lightspot2.y);
+				float diffuseAttenuation = attenuation;
 				if (lightcolor.a < 0.0)
-					attenuation *= clamp(dot(N, L), 0.0, 1.0); // Sign bit is the attenuated light flag
-
-				if (attenuation > 0.0)
 				{
-					attenuation *= shadowAttenuation(lightpos, lightcolor.a);
+					attenuation *= clamp(dot(N, L), 0.0, 1.0);
+					diffuseAttenuation *= pow(clamp(dot(N,L)*0.5+0.5,0.0,1.0),2.0);
+				}
+				if ((uModelFeatures & 2) == 0) diffuseAttenuation = attenuation;
+
+				if (max(attenuation,diffuseAttenuation) > 0.0)
+				{
+					float shadow = shadowAttenuation(lightpos, lightcolor.a);
+					attenuation *= shadow;
+					diffuseAttenuation *= shadow;
 
 					vec3 radiance = lightcolor.rgb * attenuation;
 
@@ -138,7 +145,10 @@ vec3 ProcessMaterialLight(Material material, vec3 ambientLight)
 					float denominator = 4.0 * clamp(dot(N, V), 0.0, 1.0) * clamp(dot(N, L), 0.0, 1.0);
 					vec3 specular = nominator / max(denominator, 0.001);
 
-					Lo += (kD * albedo / PI + specular) * radiance;
+					if ((uModelFeatures & 2) != 0)
+						Lo += kD * albedo / PI * lightcolor.rgb * diffuseAttenuation + specular * radiance;
+					else
+						Lo += (kD * albedo / PI + specular) * radiance;
 				}
 			}
 			//
@@ -157,12 +167,19 @@ vec3 ProcessMaterialLight(Material material, vec3 ambientLight)
 				float attenuation = linearDistanceAttenuation(lightpos);
 				if (lightspot1.w == 1.0)
 					attenuation *= spotLightAttenuation(lightpos, lightspot1.xyz, lightspot2.x, lightspot2.y);
+				float diffuseAttenuation = attenuation;
 				if (lightcolor.a < 0.0)
-					attenuation *= clamp(dot(N, L), 0.0, 1.0); // Sign bit is the attenuated light flag
-
-				if (attenuation > 0.0)
 				{
-					attenuation *= shadowAttenuation(lightpos, lightcolor.a);
+					attenuation *= clamp(dot(N, L), 0.0, 1.0);
+					diffuseAttenuation *= pow(clamp(dot(N,L)*0.5+0.5,0.0,1.0),2.0);
+				}
+				if ((uModelFeatures & 2) == 0) diffuseAttenuation = attenuation;
+
+				if (max(attenuation,diffuseAttenuation) > 0.0)
+				{
+					float shadow = shadowAttenuation(lightpos, lightcolor.a);
+					attenuation *= shadow;
+					diffuseAttenuation *= shadow;
 
 					vec3 radiance = lightcolor.rgb * attenuation;
 
@@ -178,7 +195,10 @@ vec3 ProcessMaterialLight(Material material, vec3 ambientLight)
 					float denominator = 4.0 * clamp(dot(N, V), 0.0, 1.0) * clamp(dot(N, L), 0.0, 1.0);
 					vec3 specular = nominator / max(denominator, 0.001);
 
-					Lo -= (kD * albedo / PI + specular) * radiance;
+					if ((uModelFeatures & 2) != 0)
+						Lo -= kD * albedo / PI * lightcolor.rgb * diffuseAttenuation + specular * radiance;
+					else
+						Lo -= (kD * albedo / PI + specular) * radiance;
 				}
 			}
 		}

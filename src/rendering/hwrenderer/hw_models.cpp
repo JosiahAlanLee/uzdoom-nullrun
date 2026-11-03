@@ -34,6 +34,8 @@
 #include "hw_models.h"
 
 CVAR(Bool, gl_light_models, true, CVAR_ARCHIVE)
+CVAR(Bool, gl_model_dqs, false, CVAR_ARCHIVE)
+CVAR(Bool, gl_model_readability, false, CVAR_ARCHIVE)
 
 VSMatrix FHWModelRenderer::GetViewToWorldMatrix()
 {
