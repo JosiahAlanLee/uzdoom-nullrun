@@ -196,7 +196,7 @@ private:
 	ALCcontext *Context;
 
 	TArray<ALuint> Sources;
-	struct OcclusionState { ALuint Filter = 0; float Amount = 0, Target = 0; double Updated = 0, Queried = 0; };
+	struct OcclusionState { ALuint Filter = 0, WetFilter = 0; float Amount = 0, Target = 0; double Updated = 0, Queried = 0; };
 	std::unordered_map<ALuint, OcclusionState> OcclusionFilters;
 	void ApplyOcclusion(ALuint source, const FVector3& pos, bool initial);
 	void RefreshOcclusionFilter(ALuint source, OcclusionState& state);
