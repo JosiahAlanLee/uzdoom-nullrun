@@ -54,8 +54,6 @@ typedef socklen_t nrsocklen_t;
 #include <algorithm>
 #include <cmath>
 
-CVARD(Int, nr_osc_port, 0, 0,
-	"UDP port for the NR OSC event bus, bound to 127.0.0.1 only. 0 disables it.");
 CVARD(Int, nr_osc_send_port, 0, 0,
 	"Fixed port to send NR OSC events to. 0 replies to the most recent sender.");
 CVARD(Int, nr_osc_events, 0, CVAR_ARCHIVE,

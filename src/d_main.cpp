@@ -4103,3 +4103,554 @@ static int D_DoomMain_Internal (void)
 	buttonMap.SetButtons(DoomButtons, countof(DoomButtons));
 	buttonMap.GetButton(Button_Mlook)->ReleaseHandler = Mlook_ReleaseHandler;
 	buttonMap.GetButton(Button_Mlook)->bReleaseLock = true;
+	buttonMap.GetButton(Button_Klook)->bReleaseLock = true;
+
+	sysCallbacks = {
+		G_Responder,
+		System_WantGuiCapture,
+		System_WantLeftButton,
+		System_NetGame,
+		System_WantNativeMouse,
+		System_CaptureModeInGame,
+		System_CrashInfo,
+		System_PlayStartupSound,
+		System_IsSpecialUI,
+		System_DisableTextureFilter,
+		System_OnScreenSizeChanged,
+		System_GetSceneRect,
+		System_GetLocationDescription,
+		System_M_Dim,
+		System_GetPlayerName,
+		System_DispatchEvent,
+		StrTable_ValidFilter,
+		nullptr,
+		CheckSkipGameOptionBlock,
+		System_ConsoleToggled,
+		nullptr,
+		nullptr,
+		System_ToggleFullConsole,
+		System_StartCutscene,
+		System_SetTransition,
+		CheckCheatmode,
+		System_HudScaleChanged,
+		M_SetSpecialMenu,
+		OnMenuOpen,
+		System_LanguageChanged,
+		OkForLocalization,
+		[]() ->FConfigFile* { return GameConfig; },
+		nullptr,
+		RemapUserTranslation,
+		System_DisableAnisotropicFiltering
+	};
+
+	std::set_new_handler(NewFailure);
+	const char *batchout = Args->CheckValue(FArg_errorlog);
+
+	D_DoomInit();
+
+	// [RH] Make sure zdoom.pk3 is always loaded,
+	// as it contains magic stuff we need.
+	wad = BaseFileSearch(BASEWAD, NULL, true, GameConfig);
+	if (wad == NULL)
+	{
+		I_FatalError("Cannot find " BASEWAD);
+	}
+	LoadHexFont(wad);	// load hex font early so we have it during startup.
+	InitWidgetResources(wad);
+
+	C_InitConsole(80*8, 25*8, false);
+
+	Printf(
+		"%s version %s\nBuild: %s dated %s\nOS: %s\n",
+		GAMENAME,
+		GetVersionString(),
+		BACKEND,
+		GetGitTime(),
+		I_DetectOS().GetChars()
+	);
+
+	bool wantsVersion = Args->CheckParm(FArg_version)
+		|| Args->CheckParm(FArg_v);
+	bool wantsHelp = Args->CheckParm(FArg_help)
+		|| Args->CheckParm(FArg_h)
+		|| Args->CheckParm(FArg_help_all)
+		|| Args->CheckParm(FArg_doshelp);
+
+	if (wantsVersion || wantsHelp)
+	{
+		if (wantsHelp)
+			FArgs::PrintHelpMessage(Args->CheckParm(FArg_help_all));
+		return 0;
+	}
+
+	// +logfile gets checked too late to catch the full startup log in the logfile so do some extra check for it here.
+	FString logfile = Args->TakeValue(FArg_logfile);
+	if (logfile.IsNotEmpty())
+	{
+		execLogfile(logfile.GetChars());
+	}
+	else if (batchout != NULL && *batchout != 0)
+	{
+		batchrun = true;
+		nosound = true;
+		execLogfile(batchout, true);
+		Printf("Command line: ");
+		for (int i = 0; i < Args->NumArgs(); i++)
+		{
+			Printf("%s ", Args->GetArg(i));
+		}
+		Printf("\n");
+	}
+
+	extern void D_ConfirmSendStats();
+	D_ConfirmSendStats();
+
+	FString basewad = wad;
+
+	FString optionalwad = BaseFileSearch(OPTIONALWAD, NULL, true, GameConfig);
+
+	iwad_man = new FIWadManager(basewad.GetChars(), optionalwad.GetChars());
+
+	// Now that we have the IWADINFO, initialize the autoload ini sections.
+	GameConfig->DoAutoloadSetup(iwad_man);
+
+	bool should_debug = vm_debug;
+	const char * debug_port_arg = Args->CheckValue(FArg_debug);
+	if (debug_port_arg) {
+		should_debug = true;
+	}
+
+	// reinit from here
+
+	do
+	{
+		PClass::StaticInit();
+		PType::StaticInit();
+
+		if (restart)
+		{
+			C_InitConsole(SCREENWIDTH, SCREENHEIGHT, false);
+		}
+		nospriterename = false;
+
+		if (iwad_man == NULL)
+		{
+			iwad_man = new FIWadManager(basewad.GetChars(), optionalwad.GetChars());
+		}
+
+		// Load zdoom.pk3 alone so that we can get access to the internal gameinfos before
+		// the IWAD is known.
+
+		std::vector<FileSys::ResourceName> pwads;
+		GetCmdLineFiles(pwads, false);
+		FString iwad = CheckGameInfo(pwads);
+
+		// The IWAD selection dialogue does not show in fullscreen so if the
+		// restart is initiated without a defined IWAD assume for now that it's not going to change.
+		if (iwad.IsEmpty()) iwad = lastIWAD;
+
+		std::vector<FileSys::ResourceName> allwads;
+
+		const FIWADInfo *iwad_info = iwad_man->FindIWAD(allwads, iwad.GetChars(), basewad.GetChars(), optionalwad.GetChars());
+		if (!iwad_info) return 0;	// user exited the selection popup via cancel button.
+
+		GetCmdLineFiles(pwads, false); // [RL0] Update with files passed on the launcher extra args
+		// For now these need to remain verifiable over the network.
+		GetCmdLineFiles(pwads, true);
+
+		if ((iwad_info->flags & GI_SHAREWARE) && pwads.size() > 0)
+		{
+			I_FatalError ("You cannot -file or -optfile with the shareware version. Register!");
+		}
+		lastIWAD = iwad;
+
+		/*
+		if (GameStartupInfo.DiscordAppId.GetChars())
+		{
+			const char* check = GameStartupInfo.DiscordAppId.GetChars();
+			uint32_t index = 0;
+			bool failedcheck = false;
+			while (!failedcheck && check[index])
+			{
+				if (check[index] < '0' || check[index] > '9')
+				{
+					Printf(TEXTCOLOR_RED "DiscordAppId must be a numerical value!\n");
+					failedcheck = true;
+				}
+				index++;
+			}
+			if (failedcheck)
+				GameStartupInfo.DiscordAppId = "";
+		}
+		*/
+
+		if (GameStartupInfo.SteamAppId.GetChars())
+		{
+			const char* check = GameStartupInfo.SteamAppId.GetChars();
+			uint32_t index = 0;
+			bool failedcheck = false;
+			while (!failedcheck && check[index])
+			{
+				if (check[index] < '0' || check[index] > '9')
+				{
+					Printf(TEXTCOLOR_RED "SteamAppId must be a numerical value!\n");
+					failedcheck = true;
+				}
+				index++;
+			}
+			if (failedcheck)
+				GameStartupInfo.SteamAppId = "";
+		}
+
+		int ret = D_InitGame(iwad_info, allwads, pwads);
+		pwads.clear();
+		pwads.shrink_to_fit();
+		allwads.clear();
+		allwads.shrink_to_fit();
+		delete iwad_man;	// now we won't need this anymore
+		iwad_man = NULL;
+		if (ret != 0) return ret;
+
+		D_DoAnonStats();
+		I_UpdateWindowTitle();
+
+		// Launch debug server if enabled
+		if (should_debug) {
+			debugServer = std::make_unique<DebugServer::DebugServer>();
+			int debug_port = vm_debug_port.get()->ToInt();
+			if (should_debug) {
+				if (debug_port_arg) {
+					debug_port = atoi(debug_port_arg);
+				}
+			}
+			if (debug_port > 65535 || debug_port < 0) {
+				I_FatalError("Invalid debug port %d (must be between 0 and 65535)", debug_port);
+			}
+			debugServer->Listen(debug_port);
+		}
+
+		D_DoomLoop ();		// this only returns if a 'restart' CCMD is given.
+		//
+		// Clean up after a restart
+		//
+
+		D_Cleanup();
+
+		gamestate = GS_STARTUP;
+	}
+	while (1);
+}
+
+void SignalHandler(int signal)
+{
+	if (gameloop_abort)
+	{
+		Printf("Received signal %d, exiting\n", signal);
+		exit(0);
+	}
+	else
+	{
+		Printf("Received signal %d, shutting down\n", signal);
+		gameloop_abort = true;
+	}
+}
+
+int GameMain()
+{
+	// On Windows, prefer the native win32 backend.
+	// On other platforms, use SDL until the other backends are more mature.
+	auto zwidget = DisplayBackend::TryCreateWin32();
+	if (!zwidget)
+		zwidget = DisplayBackend::TryCreateSDL2();
+	if (!zwidget)
+	{
+		fprintf(stderr, "Unable to create init zwidget\n");
+		return -1;
+	}
+	DisplayBackend::Set(std::move(zwidget));
+
+	int ret = 0;
+	GameTicRate = TICRATE;
+	I_InitTime();
+
+	ConsoleCallbacks cb = {
+		D_UserInfoChanged,
+		D_SendServerInfoChange,
+		D_SendServerFlagChange,
+		G_GetUserCVar,
+		[]() { return gamestate != GS_FULLCONSOLE && gamestate != GS_STARTUP; }
+	};
+	C_InitCVars(0);
+	C_InstallHandlers(&cb);
+	SetConsoleNotifyBuffer();
+
+	try
+	{
+		ret = D_DoomMain_Internal();
+	}
+	catch (const CExitEvent &exit)	// This is a regular exit initiated from deeply nested code.
+	{
+		ret = exit.Reason();
+	}
+	catch (const std::exception &error)
+	{
+		I_ShowFatalError(error.what());
+		ret = -1;
+	}
+	// Unless something really bad happened, the game should only exit through this single point in the code.
+	// No more 'exit', please.
+	D_Cleanup();
+	CloseNetwork();
+	GC::FinalGC = true;
+	GC::FullGC();
+	GC::DelSoftRootHead();	// the soft root head will not be collected by a GC so we have to do it explicitly
+	C_DeinitConsole();
+	R_DeinitColormaps();
+	R_Shutdown();
+	I_ShutdownGraphics();
+	I_ShutdownInput();
+	M_SaveDefaultsFinal();
+	DeleteStartupScreen();
+	C_UninitCVars(); // must come last so that nothing will access the CVARs anymore after deletion.
+	if(ret != 1337)
+	{
+		CloseWidgetResources();
+	}
+	delete Args;
+	Args = nullptr;
+	return ret;
+}
+
+//==========================================================================
+//
+// clean up the resources
+//
+//==========================================================================
+
+void D_Cleanup()
+{
+	if (debugServer)
+	{
+		debugServer->Stop();
+		debugServer = nullptr;
+	}
+	if (demorecording)
+	{
+		G_CheckDemoStatus();
+	}
+
+	// Music and sound should be stopped first
+	S_StopMusic(true);
+	S_ClearSoundData();
+	S_UnloadReverbDef();
+	G_ClearMapinfo();
+
+	M_ClearMenus();					// close menu if open
+	AM_ClearColorsets();
+	DeinitSWColorMaps();
+	FreeSBarInfoScript();
+	DeleteScreenJob();
+
+	// clean up game state
+	D_ErrorCleanup ();
+	P_Shutdown();
+
+	M_SaveDefaults(NULL);			// save config before the restart
+
+	// delete all data that cannot be left until reinitialization
+	CleanSWDrawer();
+	V_ClearFonts();					// must clear global font pointers
+	ColorSets.Clear();
+	PainFlashes.Clear();
+	gameinfo.~gameinfo_t();
+	new (&gameinfo) gameinfo_t;		// Reset gameinfo
+	S_Shutdown();					// free all channels and delete playlist
+	C_ClearAliases();				// CCMDs won't be reinitialized so these need to be deleted here
+	DestroyCVarsFlagged(CVAR_MOD);	// Delete any cvar left by mods
+	DeinitMenus();
+	savegameManager.ClearSaveGames();
+	LightDefaults.DeleteAndClear();			// this can leak heap memory if it isn't cleared.
+	TexAnim.DeleteAll();
+	TexMan.DeleteAll();
+
+	// delete GameStartupInfo data
+	GameStartupInfo.Name = "";
+	GameStartupInfo.BkColor = GameStartupInfo.FgColor = GameStartupInfo.Type = 0;
+	GameStartupInfo.LoadWidescreen = GameStartupInfo.LoadLights = GameStartupInfo.LoadBrightmaps = -1;
+	//GameStartupInfo.DiscordAppId = "";
+	GameStartupInfo.SteamAppId = "";
+
+	GC::FullGC();					// clean up before taking down the object list.
+
+	// Delete the reference to the VM functions here which were deleted and will be recreated after the restart.
+	AutoSegs::ActionFunctons.ForEach([](AFuncDesc *afunc)
+	{
+		*(afunc->VMPointer) = NULL;
+	});
+
+	GC::DelSoftRootHead();
+
+	for (auto& p : players)
+	{
+		p.PendingWeapon = nullptr;
+	}
+	PClassActor::AllActorClasses.Clear();
+	ScriptUtil::Clear();
+	PClass::StaticShutdown();
+
+	GC::FullGC();					// perform one final garbage collection after shutdown
+
+	assert(GC::Root == nullptr);
+
+	restart++;
+	PClass::bShutdown = false;
+	PClass::bVMOperational = false;
+}
+
+//==========================================================================
+//
+// restart the game
+//
+//==========================================================================
+
+UNSAFE_CCMD(debug_restart)
+{
+	// remove command line args that would get in the way during restart
+
+	Args->RemoveArgs(FArg_iwad);
+	Args->RemoveArgs(FArg_deh);
+	Args->RemoveArgs(FArg_bex);
+	Args->RemoveArgs(FArg_playdemo);
+	Args->RemoveArgs(FArg_file);
+	Args->RemoveArgs(FArg_optfile);
+	Args->RemoveArgs(FArg_altdeath);
+	Args->RemoveArgs(FArg_deathmatch);
+	Args->RemoveArgs(FArg_coop);
+	Args->RemoveArgs(FArg_skill);
+	Args->RemoveArgs(FArg_savedir);
+	Args->RemoveArgs(FArg_xlat);
+	Args->RemoveArgs(FArg_oldsprites);
+
+	if (argv.argc() > 1)
+	{
+		for (int i = 1; i<argv.argc(); i++)
+		{
+			Args->AppendRawArg(argv[i]);
+		}
+	}
+
+	wantToRestart = true;
+}
+
+DEFINE_FIELD_X(InputEventData, event_t, type)
+DEFINE_FIELD_X(InputEventData, event_t, subtype)
+DEFINE_FIELD_X(InputEventData, event_t, data1)
+DEFINE_FIELD_X(InputEventData, event_t, data2)
+DEFINE_FIELD_X(InputEventData, event_t, data3)
+DEFINE_FIELD_X(InputEventData, event_t, x)
+DEFINE_FIELD_X(InputEventData, event_t, y)
+
+void I_UpdateWindowTitle()
+{
+	FString titlestr;
+	switch (I_FriendlyWindowTitle)
+	{
+	case 1:
+		if (level.LevelName.IsNotEmpty())
+		{
+			titlestr.Format("%s - %s", level.LevelName.GetChars(), GameStartupInfo.Name.GetChars());
+			break;
+		}
+		[[fallthrough]];
+	case 2:
+		titlestr = GameStartupInfo.Name;
+		break;
+	default:
+		I_SetWindowTitle(NULL);
+		return;
+	}
+
+	// Strip out any color escape sequences before setting a window title
+	TArray<char> copy(titlestr.Len() + 1);
+	const char* srcp = titlestr.GetChars();
+	char* dstp = copy.Data();
+
+	while (*srcp != 0)
+	{
+
+		if (*srcp != TEXTCOLOR_ESCAPE)
+		{
+			*dstp++ = *srcp++;
+		}
+		else if (srcp[1] == '[')
+		{
+			srcp += 2;
+			while (*srcp != ']' && *srcp != 0) srcp++;
+			if (*srcp == ']') srcp++;
+		}
+		else
+		{
+			if (srcp[1] != 0) srcp += 2;
+			else break;
+		}
+	}
+	*dstp = 0;
+	I_SetWindowTitle(copy.Data());
+}
+
+CCMD(fs_dir)
+{
+	int numfiles = fileSystem.GetNumEntries();
+
+	for (int i = 0; i < numfiles; i++)
+	{
+		auto container = fileSystem.GetResourceFileFullName(fileSystem.GetFileContainer(i));
+		auto fn1 = fileSystem.GetFileFullName(i);
+		auto fns = fileSystem.GetFileShortName(i);
+		auto fnid = fileSystem.GetResourceId(i);
+		auto length = fileSystem.FileLength(i);
+		bool hidden = fileSystem.FindFile(fn1) != i;
+		Printf(PRINT_NONOTIFY, "%s%-64s %-15s (%5d) %10ld %s %s\n", hidden ? TEXTCOLOR_RED : TEXTCOLOR_UNTRANSLATED, fn1, fns, fnid, length, container, hidden ? "(h)" : "");
+	}
+}
+
+CCMD(type)
+{
+	if (argv.argc() < 2) return;
+	int lump = fileSystem.CheckNumForFullName(argv[1]);
+	if (lump >= 0)
+	{
+		auto data = fileSystem.ReadFile(lump);
+		Printf("%.*s\n", static_cast<int>(data.size()), data.string());
+	}
+}
+
+void PrintVRAM_ATI(FString &out);
+void PrintVRAM_NV(FString &out);
+//void PrintVRAM_VK(FString &out);
+ADD_STAT(vram)
+{
+	// TODO also grab total AMD gpu memory on windows with WGL_AMD_gpu_association (https://registry.khronos.org/OpenGL/extensions/AMD/WGL_AMD_gpu_association.txt / https://registry.khronos.org/OpenGL/extensions/MESA/GLX_MESA_query_renderer.txt)
+	// (because of GL_NVX_gpu_memory_info, nvidia on windows and linux in general (mesa implements the extension for all GPUs) doesn't need it since it returns total memory as well, not just free memory)
+
+	FString out = "";
+	if(screen->HasNVidiaVRAMExt())
+	{
+		PrintVRAM_NV(out);
+	}
+	else if(screen->HasATIVRAMExt())
+	{
+		PrintVRAM_ATI(out);
+	}
+#if 0
+	else if(screen->HasVulkanVRAMExt())
+	{
+		PrintVRAM_VK(out); // TODO implement for vulkan
+	}
+#endif
+	else
+	{
+		out = "No VRAM info available for current GPU";
+	}
+	return out;
+}

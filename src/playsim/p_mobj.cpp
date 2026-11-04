@@ -5204,3 +5204,3672 @@ DEFINE_ACTION_FUNCTION(AActor, CheckNoDelay)
 //==========================================================================
 //
 // AActor :: CheckSectorTransition
+//
+// Fire off some sector triggers if the actor has changed sectors.
+//
+//==========================================================================
+
+void AActor::CheckSectorTransition(sector_t *oldsec)
+{
+	if (oldsec != Sector)
+	{
+		if (oldsec->SecActTarget != NULL)
+		{
+			oldsec->TriggerSectorActions(this, SECSPAC_Exit);
+		}
+		if (Sector->SecActTarget != NULL)
+		{
+			int act = SECSPAC_Enter;
+			if (Z() <= Sector->floorplane.ZatPoint(this))
+			{
+				act |= SECSPAC_HitFloor;
+			}
+			if (Top() >= Sector->ceilingplane.ZatPoint(this))
+			{
+				act |= SECSPAC_HitCeiling;
+			}
+			if (Sector->heightsec != NULL && Z() == Sector->heightsec->floorplane.ZatPoint(this))
+			{
+				act |= SECSPAC_HitFakeFloor;
+			}
+			Sector->TriggerSectorActions(this, act);
+		}
+		if (Z() == floorz)
+		{
+			P_CheckFor3DFloorHit(this, Z(), true);
+		}
+		if (Top() == ceilingz)
+		{
+			P_CheckFor3DCeilingHit(this, Top(), true);
+		}
+	}
+}
+
+//==========================================================================
+//
+// UpdateWaterDepth
+//
+// Updates the actor's current waterlevel and waterdepth.
+// Consolidates common code in UpdateWaterLevel and SplashCheck.
+//
+// Returns the floor height used for the depth check, or -FLT_MAX
+// if the actor wasn't in a sector.
+//
+//==========================================================================
+
+static double UpdateWaterDepth(AActor* actor, bool splash)
+{
+	double fh = -FLT_MAX;
+	bool reset = false;
+
+	actor->waterlevel = 0;
+	actor->waterdepth = 0;
+
+	if (actor->Sector == NULL)
+	{
+		return fh;
+	}
+
+	if (actor->Sector->MoreFlags & SECMF_UNDERWATER)	// intentionally not SECMF_UNDERWATERMASK
+	{
+		actor->waterdepth = actor->Height;
+	}
+	else
+	{
+		const sector_t *hsec = actor->Sector->GetHeightSec();
+		if (hsec != NULL)
+		{
+			fh = hsec->floorplane.ZatPoint(actor);
+
+			// splash checks also check Boom-style non-swimmable sectors
+			//  as well as non-solid, visible 3D floors (below)
+			if (splash || hsec->MoreFlags & SECMF_UNDERWATERMASK)
+			{
+				actor->waterdepth = fh - actor->Z();
+
+				if (actor->waterdepth <= 0 && !(hsec->MoreFlags & SECMF_FAKEFLOORONLY) && (actor->Top() > hsec->ceilingplane.ZatPoint(actor)))
+				{
+					actor->waterdepth = actor->Height;
+				}
+			}
+		}
+		else
+		{
+			// Check 3D floors as well!
+			for (auto rover : actor->Sector->e->XFloor.ffloors)
+			{
+				if (!(rover->flags & FF_EXISTS)) continue;
+				if (rover->flags & FF_SOLID) continue;
+
+				bool reset = !(rover->flags & FF_SWIMMABLE);
+				if (splash) { reset &= rover->alpha == 0; }
+				if (reset) continue;
+
+				double ff_bottom = rover->bottom.plane->ZatPoint(actor);
+				double ff_top = rover->top.plane->ZatPoint(actor);
+
+				if (ff_top <= actor->Z() || ff_bottom > actor->Center()) continue;
+
+				fh = ff_top;
+				actor->waterdepth = ff_top - actor->Z();
+				break;
+			}
+		}
+	}
+
+	if (actor->waterdepth < 0) { actor->waterdepth = 0; }
+
+	if (actor->waterdepth > (actor->Height / 2))
+	{
+		// When noclipping around and going from low to high sector, your view height
+		//  can go negative, which is why this is nested inside here
+		if ((actor->player && (actor->waterdepth >= actor->player->viewheight)) || (actor->waterdepth >= actor->Height))
+		{
+			actor->waterlevel = 3;
+		}
+		else
+		{
+			actor->waterlevel = 2;
+		}
+	}
+	else if (actor->waterdepth > 0)
+	{
+		actor->waterlevel = 1;
+	}
+
+	return fh;
+}
+
+//==========================================================================
+//
+// AActor::SplashCheck
+//
+// Returns true if actor should splash
+//
+//==========================================================================
+
+void AActor::SplashCheck()
+{
+	double fh = UpdateWaterDepth(this, true);
+
+	// some additional checks to make deep sectors like Boom's splash without setting
+	// the water flags.
+	if (boomwaterlevel == 0 && waterlevel != 0)
+	{
+		P_HitWater(this, Sector, PosAtZ(fh), true);
+	}
+	boomwaterlevel = waterlevel;
+	return;
+}
+
+//==========================================================================
+//
+// AActor::PlayDiveOrSurfaceSounds
+//
+// Plays diving or surfacing sounds for the player
+//
+//==========================================================================
+
+void AActor::PlayDiveOrSurfaceSounds(int oldlevel)
+{
+	IFVIRTUAL(AActor, PlayDiveOrSurfaceSounds)
+	{
+		VMValue params[2] = { (DObject *)this, oldlevel };
+		VMCall(func, params, 2, nullptr, 0);
+	}
+}
+
+//==========================================================================
+//
+// AActor::UpdateWaterLevel
+//
+// Returns true if actor should splash
+//
+//==========================================================================
+
+bool AActor::UpdateWaterLevel(bool dosplash)
+{
+	int oldlevel = waterlevel;
+
+	if (dosplash) SplashCheck();
+	UpdateWaterDepth(this, false);
+
+	// Play surfacing and diving sounds, as appropriate.
+	//
+	// (used to be that this code was wrapped around a "Sector != nullptr" check,
+	//  but actors should always be within a sector, and besides, this is just
+	//  sound stuff)
+
+	if (player != nullptr)
+	{
+		PlayDiveOrSurfaceSounds(oldlevel);
+	}
+
+	return false;	// we did the splash ourselves
+}
+
+DEFINE_ACTION_FUNCTION(AActor, UpdateWaterLevel)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_BOOL(splash);
+	ACTION_RETURN_BOOL(self->UpdateWaterLevel(splash));
+}
+
+//==========================================================================
+//
+// P_SpawnMobj
+//
+//==========================================================================
+
+void ConstructActor(AActor *actor, const DVector3 &pos, bool SpawningMapThing)
+{
+	const bool clientside = actor->IsClientSide();
+	auto Level = actor->Level;
+	actor->SpawnTime = Level->totaltime;
+	actor->SpawnOrder = Level->spawnindex++;
+
+	// Set default dialogue
+	actor->ConversationRoot = Level->GetConversation(actor->GetClass()->TypeName);
+	if (actor->ConversationRoot != -1)
+	{
+		actor->Conversation = Level->StrifeDialogues[actor->ConversationRoot];
+	}
+	else
+	{
+		actor->Conversation = NULL;
+	}
+
+	actor->SetXYZ(pos);
+	actor->OldRenderPos = { FLT_MAX, FLT_MAX, FLT_MAX };
+	actor->picnum.SetInvalid();
+	actor->health = actor->SpawnHealth();
+
+	// Actors with zero gravity need the NOGRAVITY flag set.
+	if (actor->Gravity == 0) actor->flags |= MF_NOGRAVITY;
+
+	FRandom &rng = clientside ? pr_spawncsmobj : (Level->BotInfo.m_Thinking ? pr_botspawnmobj : pr_spawnmobj);
+
+	if ((!!G_SkillProperty(SKILLP_InstantReaction) || actor->flags5 & MF5_ALWAYSFAST || !!(dmflags & DF_INSTANT_REACTION))
+		&& actor->flags3 & MF3_ISMONSTER)
+		actor->reactiontime = 0;
+
+	if (actor->flags3 & MF3_ISMONSTER)
+	{
+		actor->LastLookPlayerNumber = rng() % MAXPLAYERS;
+		actor->TIDtoHate = 0;
+	}
+
+	// Set the state, but do not use SetState, because action
+	// routines can't be called yet.  If the spawnstate has an action
+	// routine, it will not be called.
+	FState *st = actor->SpawnState;
+	actor->state = st;
+	actor->tics = clientside ? st->GetClientSideTics() : st->GetTics();
+
+	actor->sprite = st->sprite;
+	actor->frame = st->GetFrame();
+	actor->renderflags = (actor->renderflags & ~RF_FULLBRIGHT) | ActorRenderFlags::FromInt (st->GetFullbright());
+	actor->touching_sectorlist = nullptr;	// NULL head of sector list // phares 3/13/98
+	actor->touching_rendersectors = nullptr;
+	if (G_SkillProperty(SKILLP_FastMonsters))
+	{
+		double f = actor->FloatVar(NAME_FastSpeed);
+		if (f >= 0) actor->Speed = f;
+	}
+
+	// set subsector and/or block links
+	actor->LinkToWorld (nullptr, SpawningMapThing);
+	actor->ClearInterpolation();
+	actor->ClearFOVInterpolation();
+
+	actor->dropoffz = actor->floorz = actor->Sector->floorplane.ZatPoint(pos);
+	actor->ceilingz = actor->Sector->ceilingplane.ZatPoint(pos);
+
+	// The z-coordinate needs to be set once before calling P_FindFloorCeiling
+	// For FLOATRANDZ just use the floor here.
+	if (pos.Z == ONFLOORZ || pos.Z == FLOATRANDZ)
+	{
+		actor->SetZ(actor->floorz);
+	}
+	else if (pos.Z == ONCEILINGZ)
+	{
+		actor->SetZ(actor->ceilingz - actor->Height);
+	}
+
+	if (SpawningMapThing || !actor->IsKindOf (NAME_PlayerPawn))
+	{
+		// Check if there's something solid to stand on between the current position and the
+		// current sector's floor. For map spawns this must be delayed until after setting the
+		// z-coordinate.
+		if (!SpawningMapThing)
+		{
+			P_FindFloorCeiling(actor, FFCF_ONLYSPAWNPOS);
+		}
+		else
+		{
+			actor->floorsector = actor->Sector;
+			actor->floorpic = actor->floorsector->GetTexture(sector_t::floor);
+			actor->floorterrain = actor->floorsector->GetTerrain(sector_t::floor);
+			actor->ceilingsector = actor->Sector;
+			actor->ceilingpic = actor->ceilingsector->GetTexture(sector_t::ceiling);
+		}
+	}
+	else if (!(actor->flags5 & MF5_NOINTERACTION))
+	{
+		P_FindFloorCeiling (actor);
+	}
+	else
+	{
+		actor->floorpic = actor->Sector->GetTexture(sector_t::floor);
+		actor->floorterrain = actor->Sector->GetTerrain(sector_t::floor);
+		actor->floorsector = actor->Sector;
+		actor->ceilingpic = actor->Sector->GetTexture(sector_t::ceiling);
+		actor->ceilingsector = actor->Sector;
+	}
+
+	actor->SpawnPoint.X = pos.X;
+	actor->SpawnPoint.Y = pos.Y;
+	// do not copy Z!
+
+	if (pos.Z == ONFLOORZ)
+	{
+		actor->SetZ(actor->floorz);
+	}
+	else if (pos.Z == ONCEILINGZ)
+	{
+		actor->SetZ(actor->ceilingz - actor->Height);
+	}
+	else if (pos.Z == FLOATRANDZ)
+	{
+		double space = actor->ceilingz - actor->Height - actor->floorz;
+		if (space > 48)
+		{
+			space -= 40;
+			actor->SetZ( space * rng() / 256. + actor->floorz + 40);
+		}
+		else
+		{
+			actor->SetZ(actor->floorz);
+		}
+	}
+	else
+	{
+		actor->SpawnPoint.Z = (actor->Z() - actor->Sector->floorplane.ZatPoint(actor));
+	}
+
+	if (actor->FloatBobPhase == (uint8_t)-1) actor->FloatBobPhase = rng();	// Don't make everything bob in sync (unless deliberately told to do)
+	if (actor->flags2 & MF2_FLOORCLIP)
+	{
+		actor->AdjustFloorClip ();
+	}
+	else
+	{
+		actor->Floorclip = 0;
+	}
+	actor->UpdateWaterLevel (false);
+	if (!SpawningMapThing)
+	{
+		actor->CallBeginPlay ();
+		if (actor->ObjectFlags & OF_EuthanizeMe)
+		{
+			return;
+		}
+	}
+	if (Level->flags & LEVEL_NOALLIES && !actor->IsKindOf(NAME_PlayerPawn))
+	{
+		actor->flags &= ~MF_FRIENDLY;
+	}
+	// [RH] Count monsters whenever they are spawned.
+	if (actor->CountsAsKill())
+	{
+		Level->total_monsters++;
+	}
+	// [RH] Same, for items
+	if (actor->flags & MF_COUNTITEM)
+	{
+		Level->total_items++;
+	}
+	// And for secrets
+	if (actor->flags5 & MF5_COUNTSECRET)
+	{
+		Level->total_secrets++;
+	}
+	// force scroller check in the first tic.
+	actor->flags8 |= MF8_INSCROLLSEC;
+}
+
+AActor *AActor::StaticSpawn(FLevelLocals *Level, PClassActor *type, const DVector3 &pos, replace_t allowreplacement, bool SpawningMapThing)
+{
+	if (type == NULL)
+	{
+		I_Error("Tried to spawn a class-less actor\n");
+	}
+	else if (type->bAbstract)
+	{
+		// [Player701] Abstract actors cannot be spawned by any means
+		Printf("Attempt to spawn an instance of abstract actor class %s\n", type->TypeName.GetChars());
+		return nullptr;
+	}
+
+	if (allowreplacement)
+	{
+		type = type->GetReplacement(Level);
+	}
+
+	AActor *actor;
+
+	if (GetDefaultByType(type)->IsClientSide())
+	{
+		actor = static_cast<AActor*>(Level->CreateClientSideThinker(type));
+	}
+	else
+	{
+		actor = static_cast<AActor*>(Level->CreateThinker(type));
+		actor->EnableNetworking(true);
+	}
+
+	ConstructActor(actor, pos, SpawningMapThing);
+	return actor;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, Spawn)
+{
+	PARAM_PROLOGUE;
+	PARAM_CLASS_NOT_NULL(type, AActor);
+	PARAM_FLOAT(x);
+	PARAM_FLOAT(y);
+	PARAM_FLOAT(z);
+	PARAM_INT(flags);
+	ACTION_RETURN_OBJECT(AActor::StaticSpawn(currentVMLevel, type, DVector3(x, y, z), replace_t(flags)));
+}
+
+static AActor* SpawnClientSide(PClassActor* type, double x, double y, double z, int flags)
+{
+	if (!GetDefaultByType(type)->IsClientSide())
+	{
+		ThrowAbortException(X_OTHER, "Tried to spawn a non-clientside Actor from a clientside spawn function.");
+		return nullptr;
+	}
+
+	return AActor::StaticSpawn(currentVMLevel, type, { x, y, z }, (replace_t)flags);
+}
+
+DEFINE_ACTION_FUNCTION_NATIVE(AActor, SpawnClientSide, SpawnClientSide)
+{
+	PARAM_PROLOGUE;
+	PARAM_CLASS_NOT_NULL(type, AActor);
+	PARAM_FLOAT(x);
+	PARAM_FLOAT(y);
+	PARAM_FLOAT(z);
+	PARAM_INT(flags);
+	ACTION_RETURN_OBJECT(SpawnClientSide(type, x, y, z, flags));
+}
+
+PClassActor *ClassForSpawn(FName classname)
+{
+	PClass *cls = PClass::FindClass(classname);
+	if (cls == NULL)
+	{
+		I_Error("Attempt to spawn actor of unknown type '%s'\n", classname.GetChars());
+	}
+	if (!cls->IsDescendantOf(RUNTIME_CLASS(AActor)))
+	{
+		I_Error("Attempt to spawn non-actor of type '%s'\n", classname.GetChars());
+	}
+	return static_cast<PClassActor*>(cls);
+}
+
+void AActor::LevelSpawned ()
+{
+	if (tics > 0 && !(flags4 & MF4_SYNCHRONIZED))
+	{
+		tics = 1 + (pr_spawnmapthing() % tics);
+	}
+	// [RH] Clear MF_DROPPED flag if the default version doesn't have it set.
+	// (Inventory.BeginPlay() makes all inventory items spawn with it set.)
+	if (!(GetDefault()->flags & MF_DROPPED))
+	{
+		flags &= ~MF_DROPPED;
+	}
+	SpawnFlags |= MTF_MAPTHING;
+	HandleSpawnFlags ();
+}
+
+void AActor::HandleSpawnFlags ()
+{
+	if (SpawnFlags & MTF_AMBUSH)
+	{
+		flags |= MF_AMBUSH;
+	}
+	if (SpawnFlags & MTF_DORMANT)
+	{
+		CallDeactivate (NULL);
+	}
+	if (SpawnFlags & MTF_STANDSTILL)
+	{
+		flags4 |= MF4_STANDSTILL;
+	}
+	if (SpawnFlags & MTF_NOINFIGHTING)
+	{
+		flags5 |= MF5_NOINFIGHTING;
+	}
+	if (SpawnFlags & MTF_FRIENDLY)
+	{
+		// Friendlies don't count as kills!
+		if(CountsAsKill())
+		{
+			Level->total_monsters--;
+		}
+		
+		flags |= MF_FRIENDLY;
+		flags &= ~MF_COUNTKILL;
+	}
+	if (SpawnFlags & MTF_SHADOW)
+	{
+		flags |= MF_SHADOW;
+		RenderStyle = STYLE_Translucent;
+		Alpha = 0.25;
+	}
+	else if (SpawnFlags & MTF_ALTSHADOW)
+	{
+		RenderStyle = STYLE_None;
+	}
+	if (SpawnFlags & MTF_SECRET)
+	{
+		if (!(flags5 & MF5_COUNTSECRET))
+		{
+			//Printf("Secret %s in sector %i!\n", GetTag(), Sector->sectornum);
+			flags5 |= MF5_COUNTSECRET;
+			Level->total_secrets++;
+		}
+	}
+	if (SpawnFlags & MTF_NOCOUNT)
+	{
+		if(CountsAsKill())
+		{
+			Level->total_monsters--;
+		}
+		
+		flags &= ~MF_COUNTKILL;
+		
+		if (flags & MF_COUNTITEM)
+		{
+			flags &= ~MF_COUNTITEM;
+			Level->total_items--;
+		}
+	}
+}
+
+DEFINE_ACTION_FUNCTION(AActor, HandleSpawnFlags)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	self->HandleSpawnFlags();
+	return 0;
+}
+
+void AActor::BeginPlay ()
+{
+	// If the actor is spawned with the dormant flag set, clear it, and use
+	// the normal deactivation logic to make it properly dormant.
+	if (flags2 & MF2_DORMANT)
+	{
+		flags2 &= ~MF2_DORMANT;
+		CallDeactivate (NULL);
+	}
+}
+
+DEFINE_ACTION_FUNCTION(AActor, BeginPlay)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	self->BeginPlay();
+	return 0;
+}
+
+void AActor::CallBeginPlay()
+{
+	IFVIRTUAL(AActor, BeginPlay)
+	{
+		// Without the type cast this picks the 'void *' assignment...
+		VMValue params[1] = { (DObject*)this };
+		VMCall(func, params, 1, nullptr, 0);
+	}
+	else BeginPlay();
+}
+
+void AActor::PostBeginPlay ()
+{
+	PrevAngles = Angles;
+	flags7 |= MF7_HANDLENODELAY;
+	if (GetInfo()->LightAssociations.Size() || (state && state->Light > 0))
+	{
+		flags8 |= MF8_RECREATELIGHTS;
+		Level->flags3 |= LEVEL3_LIGHTCREATED;
+	}
+}
+
+void AActor::CallPostBeginPlay()
+{
+	Super::CallPostBeginPlay();
+	Level->localEventManager->WorldThingSpawned(this);
+}
+
+bool AActor::isFast()
+{
+	if (flags5&MF5_ALWAYSFAST) return true;
+	if (flags5&MF5_NEVERFAST) return false;
+	return !!G_SkillProperty(SKILLP_FastMonsters);
+}
+
+bool AActor::isSlow()
+{
+	return !!G_SkillProperty(SKILLP_SlowMonsters);
+}
+
+//===========================================================================
+//
+// Activate
+//
+//===========================================================================
+
+void AActor::Activate (AActor *activator)
+{
+	if ((flags3 & MF3_ISMONSTER) && (health > 0 || (flags & MF_ICECORPSE)))
+	{
+		if (flags2 & MF2_DORMANT)
+		{
+			flags2 &= ~MF2_DORMANT;
+			FState *state = FindState(NAME_Active);
+			if (state != NULL)
+			{
+				SetState(state);
+			}
+			else
+			{
+				tics = 1;
+			}
+		}
+	}
+}
+
+DEFINE_ACTION_FUNCTION(AActor, Activate)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_OBJECT(activator, AActor);
+	self->Activate(activator);
+	return 0;
+}
+
+void AActor::CallActivate(AActor *activator)
+{
+	IFVIRTUAL(AActor, Activate)
+	{
+		// Without the type cast this picks the 'void *' assignment...
+		VMValue params[2] = { (DObject*)this, (DObject*)activator };
+		VMCall(func, params, 2, nullptr, 0);
+	}
+	else Activate(activator);
+}
+
+//===========================================================================
+//
+// Deactivate
+//
+//===========================================================================
+
+void AActor::Deactivate (AActor *activator)
+{
+	if ((flags3 & MF3_ISMONSTER) && (health > 0 || (flags & MF_ICECORPSE)))
+	{
+		if (!(flags2 & MF2_DORMANT))
+		{
+			flags2 |= MF2_DORMANT;
+			FState *state = FindState(NAME_Inactive);
+			if (state != NULL)
+			{
+				SetState(state);
+			}
+			else
+			{
+				tics = -1;
+			}
+		}
+	}
+}
+
+DEFINE_ACTION_FUNCTION(AActor, Deactivate)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_OBJECT(activator, AActor);
+	self->Deactivate(activator);
+	return 0;
+}
+
+void AActor::CallDeactivate(AActor *activator)
+{
+	IFVIRTUAL(AActor, Deactivate)
+	{
+		// Without the type cast this picks the 'void *' assignment...
+		VMValue params[2] = { (DObject*)this, (DObject*)activator };
+		VMCall(func, params, 2, nullptr, 0);
+	}
+	else Deactivate(activator);
+}
+
+//===========================================================================
+//
+// Destroy
+//
+//===========================================================================
+
+void AActor::OnDestroy ()
+{
+	// If the Actor is leaving behind a premorph Actor, make sure it gets cleaned up as
+	// well so it's not stuck in the map.
+	if (alternative != nullptr && !(flags & MF_UNMORPHED))
+	{
+		alternative->ClearCounters();
+		alternative->alternative = nullptr;
+		alternative->Destroy();
+		alternative = nullptr;
+	}
+
+	// [ZZ] call destroy event hook.
+	//      note that this differs from ThingSpawned in that you can actually override OnDestroy to avoid calling the hook.
+	//      but you can't really do that without utterly breaking the game, so it's ok.
+	//      note: if OnDestroy is ever made optional, E_WorldThingDestroyed should still be called for ANY thing.
+	if (Level != nullptr)
+	{
+		Level->localEventManager->WorldThingDestroyed(this);
+	}
+
+
+	ClearBehaviors();
+
+	DeleteAttachedLights();
+	ClearRenderSectorList();
+	ClearRenderLineList();
+
+	// [RH] Destroy any inventory this actor is carrying
+	DestroyAllInventory (this);
+
+	// [RH] Unlink from tid chain
+	RemoveFromHash ();
+
+	// unlink from sector and block lists
+	UnlinkFromWorld (nullptr);
+	flags |= MF_NOSECTOR|MF_NOBLOCKMAP;
+
+	if (ViewPos != nullptr)
+	{
+		ViewPos->Destroy();
+		ViewPos = nullptr;
+	}
+
+	// Transform any playing sound into positioned, non-actor sounds.
+	S_RelinkSound (this, NULL);
+
+	Super::OnDestroy();
+}
+
+//===========================================================================
+//
+// AdjustFloorClip
+//
+//===========================================================================
+
+void AActor::AdjustFloorClip ()
+{
+	if (flags3 & MF3_SPECIALFLOORCLIP)
+	{
+		return;
+	}
+
+	double oldclip = Floorclip;
+	double shallowestclip = INT_MAX;
+	const msecnode_t *m;
+
+	// [RH] clip based on shallowest floor player is standing on
+	// If the sector has a deep water effect, then let that effect
+	// do the floorclipping instead of the terrain type.
+	for (m = touching_sectorlist; m; m = m->m_tnext)
+	{
+		DVector3 pos = PosRelative(m->m_sector);
+		sector_t* hsec = m->m_sector->GetHeightSec();
+		if (hsec == NULL)
+		{
+			if (m->m_sector->floorplane.ZatPoint(pos) == Z())
+			{
+				double clip = Terrains[m->m_sector->GetTerrain(sector_t::floor)].FootClip;
+				if (clip < shallowestclip)
+				{
+					shallowestclip = clip;
+				}
+			}
+			else
+			{
+				for (auto& ff : m->m_sector->e->XFloor.ffloors)
+				{
+					if ((ff->flags & FF_SOLID) && (ff->flags & FF_EXISTS) && ff->top.plane->ZatPoint(pos) == Z())
+					{
+						double clip = Terrains[ff->top.model->GetTerrain(ff->top.isceiling)].FootClip;
+						if (clip < shallowestclip)
+						{
+							shallowestclip = clip;
+						}
+					}
+				}
+
+			}
+		}
+	}
+	if (shallowestclip == INT_MAX)
+	{
+		Floorclip = 0;
+	}
+	else
+	{
+		Floorclip = shallowestclip;
+	}
+	if (player && player->mo == this && oldclip != Floorclip)
+	{
+		player->viewheight -= (oldclip - Floorclip);
+		player->deltaviewheight = player->GetDeltaViewHeight();
+	}
+}
+
+DEFINE_ACTION_FUNCTION(AActor, AdjustFloorClip)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	self->AdjustFloorClip();
+	return 0;
+}
+
+//
+// P_SpawnPlayer
+// Called when a player is spawned on the level.
+// Most of the player structure stays unchanged between levels.
+//
+EXTERN_CVAR (Bool, chasedemo)
+EXTERN_CVAR(Bool, sv_singleplayerrespawn)
+EXTERN_CVAR(Float, fov)
+
+extern bool demonew;
+
+//==========================================================================
+//
+// This function is only designed for swapping player pawns
+// over to their new ones upon changing levels or respawning. It SHOULD NOT be
+// used for anything else! Do not export this functionality as it's
+// meant strictly for internal usage.
+//
+//==========================================================================
+
+void PlayerPointerSubstitution(AActor* oldPlayer, AActor* newPlayer, bool removeOld)
+{
+	if (oldPlayer == nullptr || newPlayer == nullptr || oldPlayer == newPlayer
+		|| !oldPlayer->IsKindOf(NAME_PlayerPawn) || !newPlayer->IsKindOf(NAME_PlayerPawn))
+	{
+		return;
+	}
+
+	// Go through player infos.
+	for (unsigned int i = 0; i < MAXPLAYERS; ++i)
+	{
+		if (!oldPlayer->Level->PlayerInGame(i))
+			continue;
+
+		auto p = oldPlayer->Level->Players[i];
+
+		if (p->mo == oldPlayer)
+			p->mo = newPlayer;
+		if (p->poisoner == oldPlayer)
+			p->poisoner = newPlayer;
+		if (p->attacker == oldPlayer)
+			p->attacker = newPlayer;
+		if (p->camera == oldPlayer)
+			p->camera = newPlayer;
+		if (p->ConversationNPC == oldPlayer)
+			p->ConversationNPC = newPlayer;
+		if (p->ConversationPC == oldPlayer)
+			p->ConversationPC = newPlayer;
+	}
+
+	// Go through sectors.
+	for (auto& sec : oldPlayer->Level->sectors)
+	{
+		if (sec.SoundTarget == oldPlayer)
+			sec.SoundTarget = newPlayer;
+	}
+
+	// Update all the remaining object pointers.
+	for (DObject* probe = GC::Root; probe != nullptr; probe = probe->ObjNext)
+		probe->PointerSubstitution(oldPlayer, newPlayer, removeOld);
+}
+
+//==========================================================================
+//
+// This has some extra barriers compared to PlayerPointerSubstitution to allow
+// Actors to freely morph into other Actors which is its main usage.
+// It also allows morphing to be more extendable from ZScript.
+//
+//==========================================================================
+
+int MorphPointerSubstitution(AActor* from, AActor* to)
+{
+	// Special care is taken here to make sure things marked as a dummy Actor for a morphed thing aren't
+	// allowed to be changed into other things. Anything being morphed into that's considered a player
+	// is automatically out of the question to ensure modders aren't swapping clients around.
+	if (from == nullptr || to == nullptr || from == to || to->player != nullptr
+		|| (from->flags & MF_UNMORPHED)									// Another thing's dummy Actor, unmorphing the wrong way, etc.
+		|| (from->alternative == nullptr && to->alternative != nullptr)	// Morphing into something that's already morphed.
+		|| (from->alternative != nullptr && from->alternative != to))	// Only allow something morphed to unmorph.
+	{
+		return false;
+	}
+
+	const bool toIsPlayer = to->IsKindOf(NAME_PlayerPawn);
+	if (from->IsKindOf(NAME_PlayerPawn))
+	{
+		// Players are only allowed to turn into other valid player pawns. For
+		// valid pawns, make sure an actual player is changing into an empty one.
+		// Voodoo dolls aren't allowed to morph since that should be passed to
+		// the main player directly.
+		if (!toIsPlayer || from->player == nullptr || from->player->mo != from)
+			return false;
+	}
+	else if (toIsPlayer || from->player != nullptr
+			|| (from->IsKindOf(NAME_Inventory) && from->PointerVar<AActor>(NAME_Owner) != nullptr)
+			|| (to->IsKindOf(NAME_Inventory) && to->PointerVar<AActor>(NAME_Owner) != nullptr))
+	{
+		// Only allow items to be swapped around if they aren't currently owned. Also prevent non-players from
+		// turning into fake players.
+		return false;
+	}
+
+	// [MC] Had to move this here since ObtainInventory was also moved as well. Should be called
+	// before any transference of items since that's what was intended when introduced.
+	if (!from->alternative) // Morphing into
+	{
+		{
+			IFVIRTUALPTR(from, AActor, PreMorph)
+			{
+				VMValue params[] = { from, to, false };
+				VMCall(func, params, 3, nullptr, 0);
+			}
+		}
+		{
+			IFVIRTUALPTR(to, AActor, PreMorph)
+			{
+				VMValue params[] = { to, from, true };
+				VMCall(func, params, 3, nullptr, 0);
+			}
+		}
+	}
+	else // Unmorphing back
+	{
+		{
+			IFVIRTUALPTR(from, AActor, PreUnmorph)
+			{
+				VMValue params[] = { from, to, false };
+				VMCall(func, params, 3, nullptr, 0);
+			}
+		}
+		{
+			IFVIRTUALPTR(to, AActor, PreUnmorph)
+			{
+				VMValue params[] = { to, from, true };
+				VMCall(func, params, 3, nullptr, 0);
+			}
+		}
+	}
+	// Since the check is good, move the inventory items over. This should always be done when
+	// morphing to emulate Heretic/Hexen's behavior since those stored the inventory in their
+	// player structs.
+	IFVM(Actor, ObtainInventory)
+	{
+		VMValue params[] = { to, from };
+		VMCall(func, params, 2, nullptr, 0);
+	}
+
+	to->MoveBehaviors(*from);
+
+	// Go through player infos.
+	for (unsigned int i = 0; i < MAXPLAYERS; ++i)
+	{
+		if (!from->Level->PlayerInGame(i))
+			continue;
+
+		auto p = from->Level->Players[i];
+
+		if (p->mo == from)
+			p->mo = to;
+		if (p->poisoner == from)
+			p->poisoner = to;
+		if (p->attacker == from)
+			p->attacker = to;
+		if (p->camera == from)
+			p->camera = to;
+		if (p->ConversationNPC == from)
+			p->ConversationNPC = to;
+		if (p->ConversationPC == from)
+			p->ConversationPC = to;
+	}
+
+	// Go through sectors.
+	for (auto& sec : from->Level->sectors)
+	{
+		if (sec.SoundTarget == from)
+			sec.SoundTarget = to;
+	}
+
+	// Replace any object pointers that are safe to swap around.
+	for (DObject* probe = GC::Root; probe != nullptr; probe = probe->ObjNext)
+		probe->PointerSubstitution(from, to, false);
+
+	// Remaining maintenance related to morphing.
+	if (from->player != nullptr)
+	{
+		to->player = from->player;
+		from->player = nullptr;
+
+		// Swap the new body into the right network slot if it's a client (this doesn't
+		// really matter for regular Actors since they grab any ID they can get anyway).
+		NetworkEntityManager::SetClientNetworkEntity(to, to->player - players);
+	}
+
+	if (from->alternative != nullptr)
+	{
+		to->flags &= ~MF_UNMORPHED;
+		to->alternative = from->alternative = nullptr;
+	}
+	else
+	{
+		from->flags |= MF_UNMORPHED;
+		from->alternative = to;
+		to->alternative = from;
+	}
+
+	return true;
+}
+
+void FLevelLocals::PlayerSpawnPickClass (int playernum)
+{
+	auto p = Players[playernum];
+
+	if (p->cls == NULL)
+	{
+		// [GRB] Pick a class from player class list
+		if (PlayerClasses.Size () > 1)
+		{
+			int type;
+
+			if (!deathmatch || !multiplayer)
+			{
+				type = SinglePlayerClass[playernum];
+			}
+			else
+			{
+				type = p->userinfo.GetPlayerClassNum();
+				if (type < 0)
+				{
+					type = pr_multiclasschoice() % PlayerClasses.Size ();
+				}
+			}
+			p->CurrentPlayerClass = type;
+		}
+		else
+		{
+			p->CurrentPlayerClass = 0;
+		}
+		p->cls = PlayerClasses[p->CurrentPlayerClass].Type;
+	}
+}
+
+AActor *FLevelLocals::SpawnPlayer (FPlayerStart *mthing, int playernum, int flags)
+{
+	player_t *p;
+	AActor *mobj, *oldactor;
+	uint8_t	  state;
+	DVector3 spawn;
+	DAngle SpawnAngle;
+
+	if (mthing == NULL)
+	{
+		return NULL;
+	}
+	// not playing?
+	if ((unsigned)playernum >= (unsigned)MAXPLAYERS || !PlayerInGame(playernum) )
+		return NULL;
+
+	// Old lerp data needs to go
+	if (playernum == consoleplayer)
+	{
+		P_PredictionLerpReset();
+	}
+
+	p = Players[playernum];
+
+	PlayerSpawnPickClass(playernum);
+
+	if ((dmflags2 & DF2_SAME_SPAWN_SPOT) && !deathmatch
+		&& p->mo != nullptr && p->playerstate == PST_REBORN
+		&& gameaction != ga_worlddone
+		&& !(p->mo->Sector->Flags & SECF_NORESPAWN)
+		&& p->LastDamageType != NAME_Suicide
+		&& p->LastSafePos.IsSafe(p->mo->tid))
+	{
+		spawn = p->LastSafePos.Pos;
+		SpawnAngle = p->mo->Angles.Yaw;
+	}
+	else
+	{
+		spawn.X = mthing->pos.X;
+		spawn.Y = mthing->pos.Y;
+
+		// Allow full angular precision
+		SpawnAngle = DAngle::fromDeg(mthing->angle);
+		if (i_compatflags2 & COMPATF2_BADANGLES)
+		{
+			SpawnAngle += DAngle::fromDeg(0.01);
+		}
+
+		if (GetDefaultByType(p->cls)->flags & MF_SPAWNCEILING)
+			spawn.Z = ONCEILINGZ;
+		else if (GetDefaultByType(p->cls)->flags2 & MF2_SPAWNFLOAT)
+			spawn.Z = FLOATRANDZ;
+		else
+			spawn.Z = ONFLOORZ;
+	}
+
+	mobj = Spawn (this, p->cls, spawn, NO_REPLACE);
+
+	if (this->flags & LEVEL_USEPLAYERSTARTZ)
+	{
+		if (spawn.Z == ONFLOORZ)
+			mobj->AddZ(mthing->pos.Z);
+		else if (spawn.Z == ONCEILINGZ)
+			mobj->AddZ(-mthing->pos.Z);
+		P_FindFloorCeiling(mobj, FFCF_SAMESECTOR | FFCF_ONLY3DFLOORS | FFCF_3DRESTRICT);
+	}
+
+	mobj->FriendPlayer = playernum + 1;	// [RH] players are their own friends
+	oldactor = p->mo;
+	p->mo = mobj;
+	mobj->player = p;
+	state = p->playerstate;
+	const auto heldWeap = state == PST_REBORN && (dmflags3 & DF3_REMEMBER_LAST_WEAP) ? p->ReadyWeapon : nullptr;
+	if (state == PST_REBORN || state == PST_ENTER)
+	{
+		PlayerReborn (playernum);
+	}
+	else if (oldactor != NULL && oldactor->player == p && !(flags & SPF_TEMPPLAYER))
+	{
+		// Move the voodoo doll's inventory to the new player.
+		IFVM(Actor, ObtainInventory)
+		{
+			VMValue params[] = { mobj, oldactor };
+			VMCall(func, params, 2, nullptr, 0);
+		}
+		Behaviors.StopMyScripts (oldactor);	// cancel all ENTER/RESPAWN scripts for the voodoo doll
+	}
+
+	// [GRB] Reset skin
+	p->userinfo.SkinNumChanged(R_FindSkin (Skins[p->userinfo.GetSkin()].Name.GetChars(), p->CurrentPlayerClass));
+
+	if (!(mobj->flags2 & MF2_DONTTRANSLATE))
+	{
+		// [RH] Be sure the player has the right translation
+		R_BuildPlayerTranslation (playernum);
+
+		// [RH] set color translations for player sprites
+		mobj->Translation = TRANSLATION(TRANSLATION_Players,playernum);
+	}
+
+	mobj->Angles.Yaw = SpawnAngle;
+	mobj->Angles.Pitch = mobj->Angles.Roll = nullAngle;
+	mobj->health = p->health;
+
+	// [RH] Set player sprite based on skin
+	if (!(mobj->flags4 & MF4_NOSKIN))
+	{
+		mobj->sprite = Skins[p->userinfo.GetSkin()].sprite;
+	}
+
+	p->DesiredFOV = p->FOV = fov;
+	p->camera = p->mo;
+	p->playerstate = PST_LIVE;
+	p->refire = 0;
+	p->damagecount = 0;
+	p->bonuscount = 0;
+	p->morphTics = 0;
+	p->MorphedPlayerClass = 0;
+	p->MorphStyle = 0;
+	p->MorphExitFlash = NULL;
+	p->extralight = 0;
+	p->fixedcolormap = NOFIXEDCOLORMAP;
+	p->fixedlightlevel = -1;
+	p->viewheight = p->DefaultViewHeight();
+	p->inconsistant = 0;
+	p->attacker = nullptr;
+	p->spreecount = 0;
+	p->multicount = 0;
+	p->lastkilltime = 0;
+	p->BlendR = p->BlendG = p->BlendB = p->BlendA = 0.f;
+	p->Uncrouch();
+	p->MinPitch = p->MaxPitch = nullAngle;	// will be filled in by PostBeginPlay()/netcode
+	p->MUSINFOactor = nullptr;
+	p->MUSINFOtics = -1;
+	p->Vel.Zero();	// killough 10/98: initialize bobbing to 0.
+
+	IFVIRTUALPTRNAME(p->mo, NAME_PlayerPawn, ResetAirSupply)
+	{
+		int drowning = 0;
+		VMValue params[] = { p->mo, false };
+		VMReturn rets[] = { &drowning };
+		VMCall(func, params, 2, rets, 1);
+	}
+
+	for (unsigned int ii = 0; ii < MAXPLAYERS; ++ii)
+	{
+		if (PlayerInGame(ii) && Players[ii]->camera == oldactor)
+		{
+			Players[ii]->camera = mobj;
+		}
+	}
+
+	// [RH] Allow chasecam for demo watching
+	if ((demoplayback || demonew) && chasedemo)
+		p->cheats = CF_CHASECAM;
+
+	// setup gun psprite
+	if (!(flags & SPF_TEMPPLAYER) || oldactor == nullptr)
+	{ // This can also start a script so don't do it for the dummy player.
+		P_SetupPsprites (p, !!(flags & SPF_WEAPONFULLYUP));
+	}
+
+	if (deathmatch)
+	{ // Give all cards in death match mode.
+		IFVIRTUALPTRNAME(p->mo, NAME_PlayerPawn, GiveDeathmatchInventory)
+		{
+			VMValue params[1] = { p->mo };
+			VMCall(func, params, 1, nullptr, 0);
+		}
+	}
+	else if ((multiplayer || (flags2 & LEVEL2_ALLOWRESPAWN) || sv_singleplayerrespawn ||
+		!!G_SkillProperty(SKILLP_PlayerRespawn)) && state == PST_REBORN && oldactor != NULL)
+	{ // Special inventory handling for respawning in coop
+		IFVIRTUALPTRNAME(p->mo, NAME_PlayerPawn, FilterCoopRespawnInventory)
+		{
+			VMValue params[] = { p->mo, oldactor, ((heldWeap == nullptr || (heldWeap->ObjectFlags & OF_EuthanizeMe)) ? nullptr : heldWeap) };
+			VMCall(func, params, 3, nullptr, 0);
+		}
+	}
+	if (oldactor != NULL)
+	{ // Remove any inventory left from the old actor. Coop handles
+	  // it above, but the other modes don't.
+		DestroyAllInventory(oldactor);
+		// Clean these up as well, otherwise pointer substitution will break a lot of things.
+		oldactor->ClearBehaviors();
+	}
+	// [BC] Handle temporary invulnerability when respawned
+	if (state == PST_REBORN || state == PST_ENTER)
+	{
+		IFVIRTUALPTRNAME(p->mo, NAME_PlayerPawn, OnRespawn)
+		{
+			VMValue param = p->mo;
+			VMCall(func, &param, 1, nullptr, 0);
+		}
+	}
+
+	if (StatusBar != NULL && (playernum == consoleplayer || StatusBar->GetPlayer() == playernum))
+	{
+		StatusBar->AttachToPlayer (p);
+	}
+
+	if (multiplayer)
+	{
+		P_SpawnTeleportFog(mobj, mobj->Vec3Angle(20., mobj->Angles.Yaw, 0.), false, true);
+	}
+
+	// "Fix" for one of the starts on exec.wad MAP01: If you start inside the ceiling,
+	// drop down below it, even if that means sinking into the floor.
+	if (mobj->Top() > mobj->ceilingz)
+	{
+		mobj->SetZ(mobj->ceilingz - mobj->Height, false);
+	}
+
+	// [BC] Do script stuff
+	if (!(flags & SPF_TEMPPLAYER) || oldactor == nullptr)
+	{
+		if (state == PST_ENTER || (state == PST_LIVE && !savegamerestore))
+		{
+			Behaviors.StartTypedScripts (SCRIPT_Enter, p->mo, true);
+			localEventManager->PlayerSpawned(PlayerNum(p));
+		}
+		else if (state == PST_REBORN)
+		{
+			assert (oldactor != NULL);
+
+			// before relocating all pointers to the player all sound targets
+			// pointing to the old actor have to be NULLed. Otherwise all
+			// monsters who last targeted this player will wake up immediately
+			// after the player has respawned.
+			AActor *th;
+			auto it = GetThinkerIterator<AActor>();
+			while ((th = it.Next()))
+			{
+				if (th->LastHeard == oldactor) th->LastHeard = nullptr;
+			}
+			for(auto &sec : sectors)
+			{
+				if (sec.SoundTarget == oldactor) sec.SoundTarget = nullptr;
+			}
+
+			PlayerPointerSubstitution (oldactor, p->mo, false);
+
+			localEventManager->PlayerRespawned(PlayerNum(p));
+			Behaviors.StartTypedScripts (SCRIPT_Respawn, p->mo, true);
+		}
+	}
+	return mobj;
+}
+
+//
+// P_SpawnMapThing
+// The fields of the mapthing should
+// already be in host byte order.
+//
+// [RH] position is used to weed out unwanted start spots
+AActor *FLevelLocals::SpawnMapThing (FMapThing *mthing, int position)
+{
+	PClassActor *i;
+	int mask;
+	AActor *mobj;
+
+	bool spawnmulti = G_SkillProperty(SKILLP_SpawnMulti) || !!(dmflags2 & DF2_ALWAYS_SPAWN_MULTI);
+	bool spawnmulti_cooponly = G_SkillProperty(SKILLP_SpawnMultiCoopOnly);
+
+	if (mthing->EdNum == 0 || mthing->EdNum == -1)
+		return NULL;
+
+	// find which type to spawn
+	FDoomEdEntry *mentry = mthing->info;
+
+	if (mentry == NULL)
+	{
+		// [RH] Don't die if the map tries to spawn an unknown thing
+		Printf("Unknown type %i at (%.1f, %.1f)\n",
+			mthing->EdNum, mthing->pos.X, mthing->pos.Y);
+		mentry = DoomEdMap.CheckKey(0);
+		if (mentry == NULL)	// we need a valid entry for the rest of this function so if we can't find a default, let's exit right away.
+		{
+		return NULL;
+	}
+	}
+	if (mentry->Type == NULL && mentry->Special <= 0)
+	{
+		// has been explicitly set to not spawning anything.
+		return NULL;
+	}
+
+	// copy args to mapthing so that we have them in one place for the rest of this function
+	if (mentry->ArgsDefined > 0)
+	{
+		if (mentry->Type!= NULL) mthing->special = mentry->Special;
+		memcpy(mthing->args, mentry->Args, sizeof(mthing->args[0]) * mentry->ArgsDefined);
+	}
+
+	int pnum = -1;
+	if (mentry->Type == NULL)
+	{
+
+		switch (mentry->Special)
+		{
+		case SMT_DeathmatchStart:
+		{
+			// count deathmatch start positions
+			FPlayerStart start(mthing, 0);
+			deathmatchstarts.Push(start);
+			return NULL;
+		}
+
+		case SMT_PolyAnchor:
+		case SMT_PolySpawn:
+		case SMT_PolySpawnCrush:
+		case SMT_PolySpawnHurt:
+			return nullptr;
+
+		case SMT_Player1Start:
+		case SMT_Player2Start:
+		case SMT_Player3Start:
+		case SMT_Player4Start:
+		case SMT_Player5Start:
+		case SMT_Player6Start:
+		case SMT_Player7Start:
+		case SMT_Player8Start:
+			pnum = mentry->Special - SMT_Player1Start;
+			break;
+
+		// Sound sequence override will be handled later
+		default:
+			break;
+
+	}
+		}
+
+	if (pnum == -1 || (flags & LEVEL_FILTERSTARTS))
+	{
+		// check for appropriate game type
+		if (deathmatch)
+		{
+			mask = MTF_DEATHMATCH;
+		}
+		else if (multiplayer)
+		{
+			mask = MTF_COOPERATIVE;
+		}
+		else if (spawnmulti || spawnmulti_cooponly)
+		{
+			mask = spawnmulti_cooponly ? MTF_COOPERATIVE : (MTF_COOPERATIVE|MTF_SINGLE);
+		}
+		else
+		{
+			mask = MTF_SINGLE;
+		}
+		if (!(mthing->flags & mask))
+		{
+			return NULL;
+		}
+
+		mask = G_SkillProperty(SKILLP_SpawnFilter);
+		if (!(mthing->SkillFilter & mask) && !mentry->NoSkillFlags)
+		{
+			return NULL;
+		}
+
+		// Check class spawn masks. Now with player classes available
+		// this is enabled for all games.
+		if (!multiplayer)
+		{ // Single player
+			auto p = GetConsolePlayer();
+			if (p)
+			{
+				int spawnmask = p->GetSpawnClass();
+				if (spawnmask != 0 && (mthing->ClassFilter & spawnmask) == 0)
+				{ // Not for current class
+					return nullptr;
+				}
+			}
+		}
+		else if (!deathmatch)
+		{ // Cooperative
+			mask = 0;
+			for (unsigned int i = 0; i < MAXPLAYERS; i++)
+			{
+				if (PlayerInGame(i))
+				{
+					int spawnmask = Players[i]->GetSpawnClass();
+					if (spawnmask != 0)
+						mask |= spawnmask;
+					else
+						mask = -1;
+				}
+			}
+			if (mask != -1 && (mthing->ClassFilter & mask) == 0)
+			{
+				return NULL;
+			}
+		}
+	}
+
+	if (pnum != -1)
+	{
+		// [RH] Only spawn spots that match position.
+		if (mthing->args[0] != position)
+			return NULL;
+
+		// save spots for respawning in network games
+		FPlayerStart start(mthing, pnum+1);
+		playerstarts[pnum] = start;
+		if (flags2 & LEVEL2_RANDOMPLAYERSTARTS)
+		{ // When using random player starts, all starts count
+			AllPlayerStarts.Push(start);
+		}
+		else
+		{ // When not using random player starts, later single player
+		  // starts should override earlier ones, since the earlier
+		  // ones are for voodoo dolls and not likely to be ideal for
+		  // spawning regular players.
+			unsigned i;
+			for (i = 0; i < AllPlayerStarts.Size(); ++i)
+			{
+				if (AllPlayerStarts[i].type == pnum+1)
+				{
+					AllPlayerStarts[i] = start;
+					break;
+				}
+			}
+			if (i == AllPlayerStarts.Size())
+			{
+				AllPlayerStarts.Push(start);
+			}
+		}
+		if (!deathmatch && !(flags2 & LEVEL2_RANDOMPLAYERSTARTS))
+		{
+			return SpawnPlayer(&start, pnum, (flags2 & LEVEL2_PRERAISEWEAPON) ? SPF_WEAPONFULLYUP : 0);
+		}
+		return NULL;
+	}
+
+	// [RH] sound sequence overriders
+	if (mentry->Type == NULL && mentry->Special == SMT_SSeqOverride)
+	{
+		int type = mthing->args[0];
+		if (type == 255) type = -1;
+		if (type > 63)
+		{
+			Printf ("Sound sequence %d out of range\n", type);
+		}
+		else
+		{
+			PointInSector (mthing->pos)->seqType = type;
+		}
+		return NULL;
+	}
+
+	// [RH] If the thing's corresponding sprite has no frames, also map
+	//		it to the unknown thing.
+		// Handle decorate replacements explicitly here
+		// to check for missing frames in the replacement object.
+	i = mentry->Type->GetReplacement(this);
+
+		const AActor *defaults = GetDefaultByType (i);
+		if (defaults->SpawnState == NULL ||
+			sprites[defaults->SpawnState->sprite].numframes == 0)
+		{
+			// We don't load mods for shareware games so we'll just ignore
+			// missing actors. Heretic needs this since the shareware includes
+			// the retail weapons in Deathmatch.
+			if (gameinfo.flags & GI_SHAREWARE)
+				return NULL;
+
+			Printf ("%s at (%.1f, %.1f) has no frames\n",
+					i->TypeName.GetChars(), mthing->pos.X, mthing->pos.Y);
+			i = PClass::FindActor("Unknown");
+			assert(i->IsDescendantOf(RUNTIME_CLASS(AActor)));
+		}
+
+	const AActor *info = GetDefaultByType (i);
+
+	// Don't spawn keycards and players in deathmatch.
+	if (deathmatch && (info->flags & MF_NOTDMATCH))
+		return nullptr;
+
+	// Don't spawn extra things in co-op if desired.
+	if (multiplayer && !deathmatch)
+	{
+		// Don't spawn DM-only things in co-op.
+		if ((dmflags2 & DF2_NO_COOP_THING_SPAWN) && (mthing->flags & (MTF_DEATHMATCH|MTF_SINGLE)) == MTF_DEATHMATCH)
+			return nullptr;
+		// Having co-op only functionality is a bit odd, but you never know.
+		if (!mthing->special && !mthing->thingid && (mthing->flags & (MTF_COOPERATIVE | MTF_SINGLE)) == MTF_COOPERATIVE)
+		{
+			// Don't spawn co-op only things in general.
+			if (dmflags3 & DF3_NO_COOP_ONLY_THINGS)
+				return nullptr;
+			// Don't spawn co-op only items.
+			if ((dmflags3 & DF3_NO_COOP_ONLY_ITEMS) && i->IsDescendantOf(NAME_Inventory))
+				return nullptr;
+		}
+	}
+
+	// [RH] don't spawn extra weapons in coop if so desired
+	if (multiplayer && !deathmatch && (dmflags & DF_NO_COOP_WEAPON_SPAWN))
+	{
+		if (GetDefaultByType(i)->flags7 & MF7_WEAPONSPAWN)
+		{
+			if ((mthing->flags & (MTF_DEATHMATCH|MTF_SINGLE)) == MTF_DEATHMATCH)
+				return NULL;
+		}
+	}
+
+	// don't spawn any monsters if -nomonsters
+	if (((flags2 & LEVEL2_NOMONSTERS) || (dmflags & DF_NO_MONSTERS)) && info->flags3 & MF3_ISMONSTER )
+	{
+		return NULL;
+	}
+	auto it = GetDefaultByType(i);
+
+	IFVIRTUALPTR(it, AActor, ShouldSpawn)
+	{
+		int ret;
+		VMValue param = it;
+		VMReturn rett(&ret);
+		VMCall(func, &param, 1, &rett, 1);
+		if (!ret) return nullptr;
+	}
+
+	// spawn it
+	double sz;
+
+	if (info->flags & MF_SPAWNCEILING)
+		sz = ONCEILINGZ;
+	else if (info->flags2 & MF2_SPAWNFLOAT)
+		sz = FLOATRANDZ;
+	else
+		sz = ONFLOORZ;
+
+	mobj = AActor::StaticSpawn (this, i, DVector3(mthing->pos.XY(), sz), NO_REPLACE, true);
+
+	if (sz == ONFLOORZ)
+	{
+		mobj->AddZ(mthing->pos.Z);
+		if ((mobj->flags2 & MF2_FLOATBOB) && (mobj->Level->ib_compatflags & BCOMPATF_FLOATBOB))
+		{
+			mobj->specialf1 = mthing->pos.Z;
+		}
+	}
+	else if (sz == ONCEILINGZ)
+		mobj->AddZ(-mthing->pos.Z);
+
+	if (mobj->flags2 & MF2_FLOORCLIP)
+	{
+		mobj->AdjustFloorClip();
+	}
+
+	mobj->SpawnPoint = mthing->pos;
+	mobj->SpawnAngle = mthing->angle;
+	mobj->SpawnFlags = mthing->flags;
+	if (mthing->friendlyseeblocks > 0)
+		mobj->friendlyseeblocks = mthing->friendlyseeblocks;
+	if (mthing->FloatbobPhase >= 0 && mthing->FloatbobPhase < 64) mobj->FloatBobPhase = mthing->FloatbobPhase;
+	if (mthing->Gravity < 0) mobj->Gravity = -mthing->Gravity;
+	else if (mthing->Gravity > 0) mobj->Gravity *= mthing->Gravity;
+	else
+	{
+		mobj->flags |= MF_NOGRAVITY;
+		mobj->Gravity = 0;
+	}
+
+	// For Hexen floatbob 'compatibility' we do not really want to alter the floorz.
+	if (mobj->specialf1 == 0 || !(mobj->flags2 & MF2_FLOATBOB) || !(mobj->Level->ib_compatflags & BCOMPATF_FLOATBOB))
+	{
+		P_FindFloorCeiling(mobj, FFCF_SAMESECTOR | FFCF_ONLY3DFLOORS | FFCF_3DRESTRICT);
+	}
+
+	// if the actor got args defined either in DECORATE or MAPINFO we must ignore the map's properties.
+	if (!(mobj->flags2 & MF2_ARGSDEFINED))
+	{
+		// [RH] Set the thing's special
+		mobj->special = mthing->special;
+		for(int j=0;j<5;j++) mobj->args[j]=mthing->args[j];
+	}
+
+	// [RH] Add ThingID to mobj and link it in with the others
+	mobj->SetTID(mthing->thingid);
+
+	mobj->PrevAngles.Yaw = mobj->Angles.Yaw = DAngle::fromDeg(mthing->angle);
+
+	// Check if this actor's mapthing has a conversation defined
+	if (mthing->Conversation > 0)
+	{
+		// Make sure that this does not partially overwrite the default dialogue settings.
+		int root = GetConversation(mthing->Conversation);
+		if (root != -1)
+		{
+			mobj->ConversationRoot = root;
+			mobj->Conversation = StrifeDialogues[mobj->ConversationRoot];
+		}
+	}
+
+	// Set various UDMF options
+	if (mthing->Alpha >= 0)
+		mobj->Alpha = mthing->Alpha;
+	if (mthing->RenderStyle != STYLE_Count)
+		mobj->RenderStyle = (ERenderStyle)mthing->RenderStyle;
+	if (mthing->Scale.X != 0)
+		mobj->Scale.X = mthing->Scale.X * mobj->Scale.X;
+	if (mthing->Scale.Y != 0)
+		mobj->Scale.Y = mthing->Scale.Y * mobj->Scale.Y;
+	if (mthing->pitch)
+		mobj->Angles.Pitch = DAngle::fromDeg(mthing->pitch);
+	if (mthing->roll)
+		mobj->Angles.Roll = DAngle::fromDeg(mthing->roll);
+	if (mthing->score)
+		mobj->Score = mthing->score;
+	if (mthing->fillcolor)
+		mobj->fillcolor = (mthing->fillcolor & 0xffffff) | (ColorMatcher.Pick((mthing->fillcolor & 0xff0000) >> 16,
+			(mthing->fillcolor & 0xff00) >> 8, (mthing->fillcolor & 0xff)) << 24);
+
+	// allow color strings for lights and reshuffle the args for spot lights
+	if (i->IsDescendantOf(NAME_DynamicLight))
+	{
+		if (mthing->arg0str != NAME_None)
+		{
+			PalEntry color = V_GetColor(mthing->arg0str.GetChars());
+			mobj->args[0] = color.r;
+			mobj->args[1] = color.g;
+			mobj->args[2] = color.b;
+		}
+		else if (mobj->IntVar(NAME_lightflags) & LF_SPOT)
+		{
+			mobj->args[0] = RPART(mthing->args[0]);
+			mobj->args[1] = GPART(mthing->args[0]);
+			mobj->args[2] = BPART(mthing->args[0]);
+		}
+
+		if (mobj->IntVar(NAME_lightflags) & LF_SPOT)
+		{
+			mobj->AngleVar(NAME_SpotInnerAngle) = DAngle::fromDeg(mthing->args[1]);
+			mobj->AngleVar(NAME_SpotOuterAngle) = DAngle::fromDeg(mthing->args[2]);
+		}
+	}
+
+	mobj->CallBeginPlay ();
+	if (!(mobj->ObjectFlags & OF_EuthanizeMe))
+	{
+		mobj->LevelSpawned ();
+	}
+
+	if (mthing->Health > 0)
+		mobj->health = int(mobj->health * mthing->Health);
+	else
+		mobj->health = -int(mthing->Health);
+	if (mthing->Health == 0)
+	{
+		// We cannot call 'Die' here directly because the level is not yet fully set up.
+		// This needs to be delayed by one tic.
+		auto state = mobj->FindState(NAME_DieFromSpawn);
+		if (state) mobj->SetState(state, true);
+	}
+	else if (mthing->Health != 1)
+		mobj->StartHealth = mobj->health;
+
+	return mobj;
+}
+
+//===========================================================================
+//
+// SpawnMapThing
+//
+//===========================================================================
+
+CVAR(Bool, dumpspawnedthings, false, 0)
+
+AActor *FLevelLocals::SpawnMapThing(int index, FMapThing *mt, int position)
+{
+	AActor *spawned = SpawnMapThing(mt, position);
+	if (dumpspawnedthings)
+	{
+		Printf("%5d: (%5f, %5f, %5f), doomednum = %5d, flags = %04x, type = %s\n",
+			index, mt->pos.X, mt->pos.Y, mt->pos.Z, mt->EdNum, mt->flags,
+			spawned ? spawned->GetClass()->TypeName.GetChars() : "(none)");
+	}
+	T_AddSpawnedThing(this, spawned);
+	return spawned;
+}
+
+//
+// GAME SPAWN FUNCTIONS
+//
+
+//
+// P_SpawnPuff
+//
+
+AActor *P_SpawnPuff (AActor *source, PClassActor *pufftype, const DVector3 &pos1, DAngle hitdir, DAngle particledir, int updown, int flags, AActor *vict)
+{
+	AActor *puff;
+	DVector3 pos = pos1;
+
+	if (pufftype == nullptr) return nullptr;
+
+	if (!(flags & PF_NORANDOMZ)) pos.Z += pr_spawnpuff.Random2() / 64.;
+	puff = Spawn(source->Level, pufftype, pos, ALLOW_REPLACE);
+	if (puff == NULL) return NULL;
+
+	if ((puff->flags4 & MF4_RANDOMIZE) && puff->tics > 0)
+	{
+		puff->tics -= pr_spawnpuff() & 3;
+		if (puff->tics < 1)
+			puff->tics = 1;
+	}
+
+	//Moved puff creation and target/master/tracer setting to here.
+	if (puff && vict)
+	{
+		if (puff->flags7 & MF7_HITTARGET)	puff->target = vict;
+		if (puff->flags7 & MF7_HITMASTER)	puff->master = vict;
+		if (puff->flags7 & MF7_HITTRACER)	puff->tracer = vict;
+	}
+	// [BB] If the puff came from a player, set the target of the puff to this player.
+	if ( puff && (puff->flags5 & MF5_PUFFGETSOWNER))
+		puff->target = source;
+
+	// [AA] Track the source of the attack unconditionally in a separate field.
+	puff->damagesource = source;
+
+	// Angle is the opposite of the hit direction (i.e. the puff faces the source.)
+	puff->Angles.Yaw = hitdir + DAngle::fromDeg(180);
+
+	// [AA] Mark the spawned actor as a puff with a flag.
+	puff->flags9 |= MF9_ISPUFF;
+
+	// If a puff has a crash state and an actor was not hit,
+	// it will enter the crash state. This is used by the StrifeSpark
+	// and BlasterPuff.
+	FState *crashstate;
+	if ((flags & PF_HITSKY) && (crashstate = puff->FindState(NAME_Death, NAME_Sky, true)) != NULL)
+	{
+		puff->SetState (crashstate);
+	}
+	else if (!(flags & PF_HITTHING) && (crashstate = puff->FindState(NAME_Crash)) != NULL)
+	{
+		puff->SetState (crashstate);
+	}
+	else if ((flags & PF_HITTHINGBLEED) && (crashstate = puff->FindState(NAME_Death, NAME_Extreme, true)) != NULL)
+	{
+		puff->SetState (crashstate);
+	}
+	else if ((flags & PF_MELEERANGE) && puff->MeleeState != NULL)
+	{
+		// handle the hard coded state jump of Doom's bullet puff
+		// in a more flexible manner.
+		puff->SetState (puff->MeleeState);
+	}
+
+	if (!(flags & PF_TEMPORARY))
+	{
+		if (cl_pufftype && updown != 3 && (puff->flags4 & MF4_ALLOWPARTICLES))
+		{
+			P_DrawSplash2 (source->Level, 32, pos, particledir, updown, 1);
+			if (cl_pufftype == 1) puff->renderflags |= RF_INVISIBLE;
+		}
+
+		bool meleeFromPlayer = (
+			(flags & PF_MELEERANGE) && source->player
+			&& (source->player->mo == players[consoleplayer].mo || source->player->mo == players[consoleplayer].camera));
+
+		if ((flags & PF_HITTHING) && puff->SeeSound.isvalid())
+		{ // Hit thing sound
+			S_Sound (puff, CHAN_BODY, (meleeFromPlayer&&haptics_do_action)?CHANF_RUMBLE:CHANF_NONE, puff->SeeSound, 1, ATTN_NORM);
+		}
+		else if (puff->AttackSound.isvalid())
+		{
+			S_Sound (puff, CHAN_BODY, (meleeFromPlayer&&haptics_do_action)?CHANF_RUMBLE:CHANF_NONE, puff->AttackSound, 1, ATTN_NORM);
+		}
+	}
+
+	return puff;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, SpawnPuff)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_CLASS(pufftype, AActor);
+	PARAM_FLOAT(x);
+	PARAM_FLOAT(y);
+	PARAM_FLOAT(z);
+	PARAM_ANGLE(hitdir);
+	PARAM_ANGLE(particledir);
+	PARAM_INT(updown);
+	PARAM_INT(flags);
+	PARAM_OBJECT(victim, AActor);
+	ACTION_RETURN_OBJECT(P_SpawnPuff(self, pufftype, DVector3(x, y, z), hitdir, particledir, updown, flags, victim));
+}
+
+//---------------------------------------------------------------------------
+//
+// P_SpawnBlood
+//
+//---------------------------------------------------------------------------
+
+AActor *P_SpawnBlood (const DVector3 &pos1, DAngle dir, int damage, AActor *originator)
+{
+	AActor *th = nullptr;
+	PClassActor *bloodcls = originator->GetBloodType();
+	DVector3 pos = pos1;
+	pos.Z += pr_spawnblood.Random2() / 64.;
+
+	int bloodtype = cl_bloodtype;
+
+	if (bloodcls != nullptr && !(GetDefaultByType(bloodcls)->flags4 & MF4_ALLOWPARTICLES))
+		bloodtype = 0;
+
+	if (bloodcls != nullptr)
+	{
+		th = Spawn(originator->Level, bloodcls, pos, NO_REPLACE); // GetBloodType already performed the replacement
+		th->Vel.Z = 2;
+		th->Angles.Yaw = dir;
+		// [NG] Applying PUFFGETSOWNER to the blood will make it target the owner
+		if (th->flags5 & MF5_PUFFGETSOWNER) th->target = originator;
+		if (gameinfo.gametype & GAME_DoomChex)
+		{
+			th->tics -= pr_spawnblood() & 3;
+
+			if (th->tics < 1)
+				th->tics = 1;
+		}
+		// colorize the blood
+		if (!(th->flags2 & MF2_DONTTRANSLATE))
+		{
+			th->Translation = originator->BloodTranslation;
+		}
+
+		// Moved out of the blood actor so that replacing blood is easier
+		bool foundState = false;
+		if (gameinfo.gametype & GAME_DoomStrifeChex)
+		{
+			if (gameinfo.gametype == GAME_Strife)
+			{
+				if (damage > 13)
+				{
+					FState *state = th->FindState(NAME_Spray);
+					if (state != nullptr)
+					{
+						th->SetState (state);
+						foundState = true;
+					}
+				}
+				else damage += 2;
+			}
+			if (!foundState)
+			{
+				int advance = 0;
+				if (damage <= 12 && damage >= 9)
+				{
+					advance = 1;
+				}
+				else if (damage < 9)
+				{
+					advance = 2;
+				}
+
+				PClassActor* cls = th->GetClass();
+				bool good = false;
+				while (cls != RUNTIME_CLASS(AActor))
+				{
+					int checked_advance = advance;
+					if (cls->OwnsState(th->SpawnState))
+					{
+						for (; checked_advance > 0; --checked_advance)
+						{
+							// [RH] Do not set to a state we do not own.
+							if (cls->OwnsState(th->SpawnState + checked_advance))
+							{
+								th->SetState(th->SpawnState + checked_advance);
+								good = true;
+								break;
+							}
+						}
+						if (good)
+							break;
+					}
+					// We can safely assume the ParentClass is of type PClassActor
+					// since we stop when we see the Actor base class.
+					cls = static_cast<PClassActor*>(cls->ParentClass);
+				}
+			}
+		}
+
+		if (!(bloodtype <= 1)) th->renderflags |= RF_INVISIBLE;
+	}
+
+	if (bloodtype >= 1)
+		P_DrawSplash2 (originator->Level, 40, pos, dir, 2, originator->BloodColor);
+
+	return th;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, SpawnBlood)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_FLOAT(x);
+	PARAM_FLOAT(y);
+	PARAM_FLOAT(z);
+	PARAM_ANGLE(dir);
+	PARAM_INT(damage);
+	ACTION_RETURN_OBJECT(P_SpawnBlood(DVector3(x, y, z), dir, damage, self));
+}
+
+//---------------------------------------------------------------------------
+//
+// PROC P_BloodSplatter
+//
+//---------------------------------------------------------------------------
+
+void P_BloodSplatter (const DVector3 &pos, AActor *originator, DAngle hitangle)
+{
+	PClassActor *bloodcls = originator->GetBloodType(1);
+
+	int bloodtype = cl_bloodtype;
+
+	if (bloodcls != NULL && !(GetDefaultByType(bloodcls)->flags4 & MF4_ALLOWPARTICLES))
+		bloodtype = 0;
+
+	if (bloodcls != NULL)
+	{
+		AActor *mo;
+
+		mo = Spawn(originator->Level, bloodcls, pos, NO_REPLACE); // GetBloodType already performed the replacement
+		mo->target = originator;
+		mo->Vel.X = pr_splatter.Random2 () / 64.;
+		mo->Vel.Y = pr_splatter.Random2() / 64.;
+		mo->Vel.Z = 3;
+
+		// colorize the blood!
+		if (!(mo->flags2 & MF2_DONTTRANSLATE))
+		{
+			mo->Translation = originator->BloodTranslation;
+		}
+
+		if (!(bloodtype <= 1)) mo->renderflags |= RF_INVISIBLE;
+	}
+	if (bloodtype >= 1)
+	{
+		P_DrawSplash2 (originator->Level, 40, pos, hitangle - DAngle::fromDeg(180.), 2, originator->BloodColor);
+	}
+}
+
+//===========================================================================
+//
+//  P_BloodSplatter2
+//
+//===========================================================================
+
+void P_BloodSplatter2 (const DVector3 &pos, AActor *originator, DAngle hitangle)
+{
+	PClassActor *bloodcls = originator->GetBloodType(2);
+
+	int bloodtype = cl_bloodtype;
+
+	if (bloodcls != NULL && !(GetDefaultByType(bloodcls)->flags4 & MF4_ALLOWPARTICLES))
+		bloodtype = 0;
+
+	DVector2 add;
+	add.X = (pr_splat() - 128) / 32.;
+	add.Y = (pr_splat() - 128) / 32.;
+
+	if (bloodcls != NULL)
+	{
+		AActor *mo;
+
+		mo = Spawn (originator->Level, bloodcls, pos + add, NO_REPLACE); // GetBloodType already performed the replacement
+		mo->target = originator;
+
+		// colorize the blood!
+		if (!(mo->flags2 & MF2_DONTTRANSLATE))
+		{
+			mo->Translation = originator->BloodTranslation;
+		}
+
+		if (!(bloodtype <= 1)) mo->renderflags |= RF_INVISIBLE;
+	}
+	if (bloodtype >= 1)
+	{
+		P_DrawSplash2(originator->Level, 40, pos + add, hitangle - DAngle::fromDeg(180.), 2, originator->BloodColor);
+	}
+}
+
+DEFINE_ACTION_FUNCTION(AActor, BloodSplatter)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_FLOAT(x);
+	PARAM_FLOAT(y);
+	PARAM_FLOAT(z);
+	PARAM_ANGLE(dir);
+	PARAM_BOOL(axe);
+	if (axe) P_BloodSplatter2(DVector3(x, y, z), self, dir);
+	else P_BloodSplatter(DVector3(x, y, z), self, dir);
+	return 0;
+}
+
+//---------------------------------------------------------------------------
+//
+// PROC P_RipperBlood
+//
+//---------------------------------------------------------------------------
+
+void P_RipperBlood (AActor *mo, AActor *bleeder)
+{
+	PClassActor *bloodcls = bleeder->GetBloodType();
+
+	double xo = pr_ripperblood.Random2() / 16.;
+	double yo = pr_ripperblood.Random2() / 16.;
+	double zo = pr_ripperblood.Random2() / 16.;
+	DVector3 pos = mo->Vec3Offset(xo, yo, zo);
+
+	int bloodtype = cl_bloodtype;
+
+	if (bloodcls != NULL && !(GetDefaultByType(bloodcls)->flags4 & MF4_ALLOWPARTICLES))
+		bloodtype = 0;
+
+	if (bloodcls != NULL)
+	{
+		AActor *th;
+		th = Spawn (bleeder->Level, bloodcls, pos, NO_REPLACE); // GetBloodType already performed the replacement
+		// [NG] Applying PUFFGETSOWNER to the blood will make it target the owner
+		if (th->flags5 & MF5_PUFFGETSOWNER) th->target = bleeder;
+		if (gameinfo.gametype == GAME_Heretic)
+			th->flags |= MF_NOGRAVITY;
+		th->Vel.X = mo->Vel.X / 2;
+		th->Vel.Y = mo->Vel.Y / 2;
+		th->tics += pr_ripperblood () & 3;
+
+		// colorize the blood!
+		if (!(th->flags2 & MF2_DONTTRANSLATE))
+		{
+			th->Translation = bleeder->BloodTranslation;
+		}
+
+		if (!(bloodtype <= 1)) th->renderflags |= RF_INVISIBLE;
+	}
+	if (bloodtype >= 1)
+	{
+		P_DrawSplash2(bleeder->Level, 28, pos, bleeder->AngleTo(mo) + DAngle::fromDeg(180.), 0, bleeder->BloodColor);
+	}
+}
+
+//---------------------------------------------------------------------------
+//
+// FUNC P_GetThingFloorType
+//
+//---------------------------------------------------------------------------
+
+int P_GetThingFloorType (AActor *thing)
+{
+	if (thing->floorterrain >= 0)
+	{
+		return thing->floorterrain;
+	}
+	else
+	{
+		return thing->Sector->GetTerrain(sector_t::floor);
+	}
+}
+
+//---------------------------------------------------------------------------
+//
+// FUNC P_HitWater
+//
+// Returns true if hit liquid and splashed, false if not.
+//---------------------------------------------------------------------------
+
+enum HitWaterFlags
+{
+	THW_SMALL	= 1 << 0,
+	THW_NOVEL	= 1 << 1,
+};
+
+bool P_HitWater (AActor * thing, sector_t * sec, const DVector3 &pos, bool checkabove, bool alert, bool force, int flags)
+{
+	if (thing->player && (thing->player->cheats & CF_PREDICTING))
+		return false;
+
+	AActor *mo = NULL;
+	FSplashDef *splash;
+	int terrainnum;
+	sector_t *hsec = NULL;
+
+	// don't splash above the object
+	if (checkabove)
+	{
+		double compare_z = thing->Center();
+		// Missiles are typically small and fast, so they might
+		// end up submerged by the move that calls P_HitWater.
+		if (thing->flags & MF_MISSILE)
+			compare_z -= thing->Vel.Z;
+		if (pos.Z > compare_z)
+			return false;
+	}
+
+#if 0 // needs some rethinking before activation
+
+	// This avoids spawning splashes on invisible self referencing sectors.
+	// For network consistency do this only in single player though because
+	// it is not guaranteed that all players have GL nodes loaded.
+	if (!multiplayer && thing->subsector->sector != thing->subsector->render_sector)
+	{
+		double zs = thing->subsector->sector->floorplane.ZatPoint(pos);
+		double zr = thing->subsector->render_sector->floorplane.ZatPoint(pos);
+
+		if (zs > zr && thing->Z() >= zs) return false;
+	}
+#endif
+
+	// 'force' means, we want this sector's terrain, no matter what.
+	if (!force)
+	{
+		for (unsigned int i = 0; i<sec->e->XFloor.ffloors.Size(); i++)
+		{
+			F3DFloor * rover = sec->e->XFloor.ffloors[i];
+			if (!(rover->flags & FF_EXISTS)) continue;
+			double planez = rover->top.plane->ZatPoint(pos);
+				if (pos.Z > planez - 0.5 && pos.Z < planez + 0.5)	// allow minor imprecisions
+			{
+				if ((rover->flags & (FF_SOLID | FF_SWIMMABLE)) || rover->alpha > 0)
+				{
+					terrainnum = rover->model->GetTerrain(rover->top.isceiling);
+					goto foundone;
+				}
+			}
+			planez = rover->bottom.plane->ZatPoint(pos);
+			if (planez < pos.Z && !(planez < thing->floorz)) return false;
+		}
+	}
+	hsec = sec->GetHeightSec();
+	if (force || hsec == NULL || !(hsec->MoreFlags & SECMF_CLIPFAKEPLANES))
+	{
+		terrainnum = sec->GetTerrain(sector_t::floor);
+	}
+	else
+	{
+		terrainnum = hsec->GetTerrain(sector_t::floor);
+	}
+foundone:
+
+	int splashnum = Terrains[terrainnum].Splash;
+	bool smallsplash = false;
+	const secplane_t *plane;
+
+	if (splashnum == -1)
+		return Terrains[terrainnum].IsLiquid;
+
+	const bool dealDamageOnLand = thing->player
+		&& Terrains[terrainnum].DamageOnLand
+		&& Terrains[terrainnum].DamageAmount
+		&& (thing->Level->time & Terrains[terrainnum].DamageTimeMask);
+	if (dealDamageOnLand)
+		P_DamageMobj(thing, nullptr, nullptr, Terrains[terrainnum].DamageAmount, Terrains[terrainnum].DamageMOD);
+
+	// don't splash when touching an underwater floor
+	if (thing->waterlevel >= 1 && pos.Z <= thing->floorz) return Terrains[terrainnum].IsLiquid;
+
+	plane = hsec != NULL? &sec->heightsec->floorplane : &sec->floorplane;
+
+	// Don't splash for living things with small vertical velocities.
+	// There are levels where the constant splashing from the monsters gets extremely annoying
+	if (!(flags & THW_NOVEL) && ((thing->flags3 & MF3_ISMONSTER || thing->player) && thing->Vel.Z >= -6) && !force)
+		return Terrains[terrainnum].IsLiquid;
+
+	splash = &Splashes[splashnum];
+
+	// Small splash for small masses
+	if (flags & THW_SMALL || thing->Mass < 10)
+		smallsplash = true;
+
+	if (!(thing->flags3 & MF3_DONTSPLASH))
+	{
+		if (smallsplash && splash->SmallSplash)
+		{
+			if (!thing->IsClientSide() || GetDefaultByType(splash->SmallSplash)->IsClientSide())
+			{
+				mo = Spawn(sec->Level, splash->SmallSplash, pos, ALLOW_REPLACE);
+				mo->target = thing;
+				if (mo) mo->Floorclip += splash->SmallSplashClip;
+			}
+		}
+		else
+		{
+			if (splash->SplashChunk)
+			{
+				if (!thing->IsClientSide() || GetDefaultByType(splash->SplashChunk)->IsClientSide())
+				{
+					mo = Spawn(sec->Level, splash->SplashChunk, pos, ALLOW_REPLACE);
+					mo->target = thing;
+					if (splash->ChunkXVelShift != 255)
+					{
+						mo->Vel.X = (pr_chunk.Random2() << splash->ChunkXVelShift) / 65536.;
+					}
+					if (splash->ChunkYVelShift != 255)
+					{
+						mo->Vel.Y = (pr_chunk.Random2() << splash->ChunkYVelShift) / 65536.;
+					}
+					mo->Vel.Z = splash->ChunkBaseZVel + (pr_chunk() << splash->ChunkZVelShift) / 65536.;
+				}
+			}
+			if (splash->SplashBase)
+			{
+				if (!thing->IsClientSide() || GetDefaultByType(splash->SplashBase)->IsClientSide())
+				{
+					mo = Spawn(sec->Level, splash->SplashBase, pos, ALLOW_REPLACE);
+					mo->target = thing;
+				}
+			}
+			if (thing->player && !splash->NoAlert && alert)
+			{
+				P_NoiseAlert(thing, thing, true);
+			}
+		}
+		if (mo)
+		{
+			S_Sound(mo, CHAN_ITEM, 0, smallsplash ?
+				splash->SmallSplashSound : splash->NormalSplashSound,
+				1, ATTN_IDLE);
+		}
+		else
+		{
+			S_Sound(thing->Level, pos, CHAN_ITEM, 0, smallsplash ?
+				splash->SmallSplashSound : splash->NormalSplashSound,
+				1, ATTN_IDLE);
+		}
+	}
+
+	// Don't let deep water eat missiles
+	return plane == &sec->floorplane ? Terrains[terrainnum].IsLiquid : false;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, HitWater)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_POINTER_NOT_NULL(sec, sector_t);
+	PARAM_FLOAT(x);
+	PARAM_FLOAT(y);
+	PARAM_FLOAT(z);
+	PARAM_BOOL(checkabove);
+	PARAM_BOOL(alert);
+	PARAM_BOOL(force);
+	PARAM_INT(flags);
+	ACTION_RETURN_BOOL(P_HitWater(self, sec, DVector3(x, y, z), checkabove, alert, force, flags));
+}
+
+//---------------------------------------------------------------------------
+//
+// FUNC P_HitFloor
+//
+// Returns true if hit liquid and splashed, false if not.
+//---------------------------------------------------------------------------
+
+bool P_HitFloor (AActor *thing)
+{
+	// killough 11/98: touchy objects explode on impact
+	// Allow very short drops to be safe, so that a touchy can be summoned without exploding.
+	if (thing->flags6 & MF6_TOUCHY && ((thing->flags6 & MF6_ARMED) || thing->IsSentient()) && thing->Vel.Z < -5)
+	{
+		thing->flags6 &= ~MF6_ARMED; // Disarm
+		P_DamageMobj (thing, NULL, NULL, thing->health, NAME_Crush, DMG_FORCED);  // kill object
+		return false;
+	}
+
+	// don't splash if landing on the edge above water/lava/etc....
+	DVector3 pos;
+	sector_t* sec = nullptr;
+	if (thing->IsClientSide())
+	{
+		if (thing->Sector != nullptr)
+		{
+			sec = thing->Sector;
+			pos = thing->Pos();
+			if (thing->Z() != sec->floorplane.ZatPoint(pos))
+			{
+				// Check 3D floors
+				for (unsigned int i = 0; i < sec->e->XFloor.ffloors.Size(); i++)
+				{
+					F3DFloor* rover = sec->e->XFloor.ffloors[i];
+					if (!(rover->flags & FF_EXISTS)) continue;
+					if (rover->flags & (FF_SOLID | FF_SWIMMABLE))
+					{
+						if (rover->top.plane->ZatPoint(pos) == thing->Z())
+						{
+							return P_HitWater(thing, sec, pos);
+						}
+					}
+				}
+				sec = nullptr;
+			}
+		}
+	}
+	else
+	{
+		const msecnode_t* m;
+		for (m = thing->touching_sectorlist; m != nullptr; m = m->m_tnext)
+		{
+			sec = m->m_sector;
+			pos = thing->PosRelative(sec);
+			if (thing->Z() == sec->floorplane.ZatPoint(pos))
+			{
+				break;
+			}
+
+			// Check 3D floors
+			for (unsigned int i = 0; i < sec->e->XFloor.ffloors.Size(); i++)
+			{
+				F3DFloor* rover = sec->e->XFloor.ffloors[i];
+				if (!(rover->flags & FF_EXISTS)) continue;
+				if (rover->flags & (FF_SOLID | FF_SWIMMABLE))
+				{
+					if (rover->top.plane->ZatPoint(pos) == thing->Z())
+					{
+						return P_HitWater(thing, sec, pos);
+					}
+				}
+			}
+		}
+		if (m == nullptr)
+			sec = nullptr;
+	}
+
+	if (sec == nullptr || sec->GetHeightSec() != nullptr)
+	{
+		return false;
+	}
+
+	return P_HitWater (thing, sec, pos);
+}
+
+DEFINE_ACTION_FUNCTION(AActor, HitFloor)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	ACTION_RETURN_BOOL(P_HitFloor(self));
+}
+
+//---------------------------------------------------------------------------
+//
+// FUNC P_CheckMissileSpawn
+//
+// Returns true if the missile is at a valid spawn point, otherwise
+// explodes it and returns false.
+//
+//---------------------------------------------------------------------------
+
+bool P_CheckMissileSpawn (AActor* th, double maxdist)
+{
+	// [RH] Don't decrement tics if they are already less than 1
+	if ((th->flags4 & MF4_RANDOMIZE) && th->tics > 0)
+	{
+		th->tics -= pr_checkmissilespawn() & 3;
+		if (th->tics < 1)
+			th->tics = 1;
+	}
+
+	DVector3 newpos = { 0,0,0 };
+
+	if (maxdist > 0)
+	{
+		// move a little forward so an angle can be computed if it immediately explodes
+		DVector3 advance = th->Vel;
+		double maxsquared = maxdist*maxdist;
+
+		// Keep halving the advance vector until we get something less than maxdist
+		// units away, since we still want to spawn the missile inside the shooter.
+		do
+		{
+			advance *= 0.5f;
+		}
+		while (advance.XY().LengthSquared() >= maxsquared);
+		newpos += advance;
+	}
+
+	newpos = th->Vec3Offset(newpos);
+	th->SetXYZ(newpos);
+	th->Sector = th->Level->PointInSector(th->Pos());
+
+	FCheckPosition tm(!!(th->flags2 & MF2_RIP));
+
+	// killough 8/12/98: for non-missile objects (e.g. grenades)
+	//
+	// [GZ] MBF excludes non-missile objects from the P_TryMove test
+	// and subsequent potential P_ExplodeMissile call. That is because
+	// in MBF, a projectile is not an actor with the MF_MISSILE flag
+	// but an actor with either or both the MF_MISSILE and MF_BOUNCES
+	// flags, and a grenade is identified by not having MF_MISSILE.
+	// Killough wanted grenades not to explode directly when spawned,
+	// therefore they can be fired safely even when humping a wall as
+	// they will then just drop on the floor at their shooter's feet.
+	//
+	// However, ZDoom does allow non-missiles to be shot as well, so
+	// Killough's check for non-missiles is inadequate here. So let's
+	// replace it by a check for non-missile and MBF bounce type.
+	// This should allow MBF behavior where relevant without altering
+	// established ZDoom behavior for crazy stuff like a cacodemon cannon.
+	bool MBFGrenade = (!(th->flags & MF_MISSILE) || (th->BounceFlags & BOUNCE_MBF));
+
+	// killough 3/15/98: no dropoff (really = don't care for missiles)
+	auto oldf2 = th->flags2;
+	th->flags2 &= ~(MF2_MCROSS|MF2_PCROSS);	// The following check is not supposed to activate missile triggers.
+	if (!(P_TryMove (th, newpos.XY(), false, NULL, tm, true)))
+	{
+		// [RH] Don't explode ripping missiles that spawn inside something
+		auto blocking = th->BlockingMobj.ForceGet();
+		if (blocking == NULL || !(th->flags2 & MF2_RIP) || (blocking->flags5 & MF5_DONTRIP))
+		{
+			// If this is a monster spawned by A_SpawnProjectile subtract it from the counter.
+			th->ClearCounters();
+			// [RH] Don't explode missiles that spawn on top of horizon lines
+			if (th->BlockingLine != NULL && th->BlockingLine->special == Line_Horizon)
+			{
+				th->Destroy ();
+			}
+			else if (MBFGrenade && th->BlockingLine != NULL)
+			{
+				P_BounceWall(th);
+			}
+			else
+			{
+				P_ExplodeMissile (th, th->BlockingLine, blocking);
+			}
+			return false;
+		}
+	}
+	th->flags2 = oldf2;
+	th->ClearInterpolation();
+	return true;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, CheckMissileSpawn)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_FLOAT(add);
+	ACTION_RETURN_BOOL(P_CheckMissileSpawn(self, add));
+}
+
+//---------------------------------------------------------------------------
+//
+// FUNC P_PlaySpawnSound
+//
+// Plays a missiles spawn sound. Location depends on the
+// MF_SPAWNSOUNDSOURCE flag.
+//
+//---------------------------------------------------------------------------
+
+void P_PlaySpawnSound(AActor *missile, AActor *spawner)
+{
+	if (missile->SeeSound != NO_SOUND)
+	{
+		if (!(missile->flags & MF_SPAWNSOUNDSOURCE))
+		{
+			S_Sound (missile, CHAN_VOICE, 0, missile->SeeSound, 1, ATTN_NORM);
+		}
+		else if (spawner != NULL)
+		{
+			S_Sound (spawner, CHAN_WEAPON, 0, missile->SeeSound, 1, ATTN_NORM);
+		}
+		else
+		{
+			// If there is no spawner use the spawn position.
+			// But not in a silenced sector.
+			if (!(missile->Sector->Flags & SECF_SILENT))
+				S_Sound (missile->Level, missile->Pos(), CHAN_WEAPON, 0, missile->SeeSound, 1, ATTN_NORM);
+		}
+	}
+}
+
+DEFINE_ACTION_FUNCTION(AActor, PlaySpawnSound)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_OBJECT_NOT_NULL(missile, AActor);
+	P_PlaySpawnSound(missile, self);
+	return 0;
+}
+
+double GetDefaultSpeed(PClassActor *type)
+{
+	if (type == NULL)
+		return 0;
+
+	auto def = GetDefaultByType(type);
+	if (G_SkillProperty(SKILLP_FastMonsters))
+	{
+		double f = def->FloatVar(NAME_FastSpeed);
+		if (f >= 0) return f;
+	}
+	return def->Speed;
+}
+
+//---------------------------------------------------------------------------
+//
+// FUNC P_SpawnMissile
+//
+// Returns NULL if the missile exploded immediately, otherwise returns
+// a mobj_t pointer to the missile.
+//
+//---------------------------------------------------------------------------
+
+AActor *P_SpawnMissileXYZ (DVector3 pos, AActor *source, AActor *dest, PClassActor *type, bool checkspawn, AActor *owner)
+{
+	if (source == nullptr || type == nullptr)
+	{
+		return nullptr;
+	}
+
+	if (dest == NULL)
+	{
+		Printf ("P_SpawnMissileXYZ: Tried to shoot %s from %s with no destination\n",
+			type->TypeName.GetChars(), source->GetClass()->TypeName.GetChars());
+		return NULL;
+	}
+
+	if (pos.Z != ONFLOORZ && pos.Z != ONCEILINGZ)
+	{
+		pos.Z -= source->Floorclip;
+	}
+
+	AActor *th = Spawn (source->Level, type, pos, ALLOW_REPLACE);
+
+	// record missile's originator
+	if (owner == NULL) owner = source;
+	th->target = owner;
+
+	P_PlaySpawnSound(th, source);
+
+	double speed = th->Speed;
+
+	// [RH]
+	// Hexen calculates the missile velocity based on the source's location.
+	// Would it be more useful to base it on the actual position of the
+	// missile?
+	// Answer: No, because this way, you can set up sets of parallel missiles.
+
+	DVector3 velocity = source->Vec3To(dest);
+	// Floor and ceiling huggers should never have a vertical component to their velocity
+	if (th->flags3 & (MF3_FLOORHUGGER|MF3_CEILINGHUGGER))
+	{
+		velocity.Z = 0;
+	}
+	// [RH] Adjust the trajectory if the missile will go over the target's head.
+	else if (pos.Z - source->Z() >= dest->Height)
+	{
+		velocity.Z += (dest->Height - pos.Z + source->Z());
+	}
+	th->Vel = velocity.Resized(speed);
+
+	P_SpawnMissileXYZ_ShadowHandling(source,dest,th,pos);
+
+	th->AngleFromVel();
+
+	if (th->flags4 & MF4_SPECTRAL)
+	{
+		th->SetFriendPlayer(owner->player);
+	}
+
+	return (!checkspawn || P_CheckMissileSpawn (th, source->radius)) ? th : NULL;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, SpawnMissileXYZ)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_FLOAT(x);
+	PARAM_FLOAT(y);
+	PARAM_FLOAT(z);
+	PARAM_OBJECT_NOT_NULL(dest, AActor);
+	PARAM_CLASS(type, AActor);
+	PARAM_BOOL(check);
+	PARAM_OBJECT(owner, AActor);
+	ACTION_RETURN_OBJECT(P_SpawnMissileXYZ(DVector3(x,y,z), self, dest, type, check, owner));
+}
+
+AActor *P_SpawnMissile(AActor *source, AActor *dest, PClassActor *type, AActor *owner)
+{
+	if (source == nullptr)
+	{
+		return nullptr;
+	}
+	return P_SpawnMissileXYZ(source->PosPlusZ(32 + source->GetBobOffset()), source, dest, type, true, owner);
+}
+
+DEFINE_ACTION_FUNCTION(AActor, SpawnMissile)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_OBJECT_NOT_NULL(dest, AActor);
+	PARAM_CLASS(type, AActor);
+	PARAM_OBJECT(owner, AActor);
+	ACTION_RETURN_OBJECT(P_SpawnMissile(self, dest, type, owner));
+}
+
+AActor *P_SpawnMissileZ(AActor *source, double z, AActor *dest, PClassActor *type)
+{
+	if (source == nullptr)
+	{
+		return nullptr;
+	}
+	return P_SpawnMissileXYZ(source->PosAtZ(z), source, dest, type);
+}
+
+DEFINE_ACTION_FUNCTION(AActor, SpawnMissileZ)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_FLOAT(z);
+	PARAM_OBJECT_NOT_NULL(dest, AActor);
+	PARAM_CLASS(type, AActor);
+	ACTION_RETURN_OBJECT(P_SpawnMissileZ(self, z, dest, type));
+}
+
+AActor *P_OldSpawnMissile(AActor *source, AActor *owner, AActor *dest, PClassActor *type)
+{
+	if (source == nullptr || type == nullptr)
+	{
+		return nullptr;
+	}
+	AActor *th = Spawn (source->Level, type, source->PosPlusZ(32.), ALLOW_REPLACE);
+
+	th->target = owner;		// record missile's originator
+
+	P_PlaySpawnSound(th, source);
+
+	th->Angles.Yaw = source->AngleTo(dest);
+	th->VelFromAngle();
+
+	double dist = source->DistanceBySpeed(dest, max(1., th->Speed));
+	th->Vel.Z = (dest->Z() - source->Z()) / dist;
+
+	if (th->flags4 & MF4_SPECTRAL)
+	{
+		th->SetFriendPlayer(owner->player);
+	}
+
+	P_CheckMissileSpawn(th, source->radius);
+	return th;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, OldSpawnMissile)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_OBJECT_NOT_NULL(dest, AActor);
+	PARAM_CLASS(type, AActor);
+	PARAM_OBJECT(owner, AActor);
+	ACTION_RETURN_OBJECT(P_OldSpawnMissile(self, owner, dest, type));
+}
+
+//---------------------------------------------------------------------------
+//
+// FUNC P_SpawnMissileAngle
+//
+// Returns NULL if the missile exploded immediately, otherwise returns
+// a mobj_t pointer to the missile.
+//
+//---------------------------------------------------------------------------
+
+AActor *P_SpawnMissileZAimed (AActor *source, double z, AActor *dest, PClassActor *type)
+{
+	if (source == nullptr || type == nullptr)
+	{
+		return nullptr;
+	}
+	DAngle an;
+	double dist;
+	double speed;
+	double vz;
+
+	an = source->Angles.Yaw;
+
+	dist = source->Distance2D (dest);
+	speed = GetDefaultSpeed (type);
+	dist /= speed;
+	vz = dist != 0 ? (dest->Z() - source->Z())/dist : speed;
+	an += P_SpawnMissileZAimed_ShadowHandling(source, dest, vz, speed, source->PosAtZ(z));
+	return P_SpawnMissileAngleZSpeed (source, z, type, an, vz, speed);
+}
+
+DEFINE_ACTION_FUNCTION(AActor, SpawnMissileZAimed)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_FLOAT(z);
+	PARAM_OBJECT_NOT_NULL(dest, AActor);
+	PARAM_CLASS(type, AActor);
+	ACTION_RETURN_OBJECT(P_SpawnMissileZAimed(self, z, dest, type));
+}
+
+//---------------------------------------------------------------------------
+//
+// FUNC P_SpawnMissileAngleZSpeed
+//
+// Returns NULL if the missile exploded immediately, otherwise returns
+// a mobj_t pointer to the missile.
+//
+//---------------------------------------------------------------------------
+
+AActor *P_SpawnMissileAngleZSpeed (AActor *source, double z,
+	PClassActor *type, DAngle angle, double vz, double speed, AActor *owner, bool checkspawn)
+{
+	if (source == nullptr || type == nullptr)
+	{
+		return nullptr;
+	}
+	AActor *mo;
+
+	if (z != ONFLOORZ && z != ONCEILINGZ)
+	{
+		z -= source->Floorclip;
+	}
+
+	mo = Spawn (source->Level, type, source->PosAtZ(z), ALLOW_REPLACE);
+
+	if (owner == NULL) owner = source;
+	mo->target = owner;
+
+	P_PlaySpawnSound(mo, source);
+
+	mo->Angles.Yaw = angle;
+	mo->VelFromAngle(speed);
+	mo->Vel.Z = vz;
+
+	if (mo->flags4 & MF4_SPECTRAL)
+	{
+		mo->SetFriendPlayer(owner->player);
+	}
+
+	return (!checkspawn || P_CheckMissileSpawn(mo, source->radius)) ? mo : NULL;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, SpawnMissileAngleZSpeed)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_FLOAT(z);
+	PARAM_CLASS(type, AActor);
+	PARAM_ANGLE(angle);
+	PARAM_FLOAT(vz);
+	PARAM_FLOAT(speed);
+	PARAM_OBJECT(owner, AActor);
+	PARAM_BOOL(checkspawn);
+	ACTION_RETURN_OBJECT(P_SpawnMissileAngleZSpeed(self, z, type, angle, vz, speed, owner, checkspawn));
+}
+
+AActor *P_SpawnSubMissile(AActor *source, PClassActor *type, AActor *target)
+{
+	AActor *other = Spawn(source->Level, type, source->Pos(), ALLOW_REPLACE);
+
+	if (source == nullptr || type == nullptr)
+	{
+		return nullptr;
+	}
+
+	other->target = target;
+	other->Angles.Yaw = source->Angles.Yaw;
+	other->VelFromAngle();
+
+	if (other->flags4 & MF4_SPECTRAL)
+	{
+		if (source->flags & MF_MISSILE && source->flags4 & MF4_SPECTRAL)
+		{
+			other->FriendPlayer = source->FriendPlayer;
+		}
+		else
+		{
+			other->SetFriendPlayer(target->player);
+		}
+	}
+
+	if (P_CheckMissileSpawn(other, source->radius))
+	{
+		DAngle pitch = P_AimLineAttack(source, source->Angles.Yaw, 1024.);
+		other->Vel.Z = -other->Speed * pitch.Sin();
+		return other;
+	}
+	return NULL;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, SpawnSubMissile)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_CLASS(cls, AActor);
+	PARAM_OBJECT_NOT_NULL(target, AActor);
+	ACTION_RETURN_OBJECT(P_SpawnSubMissile(self, cls, target));
+}
+/*
+================
+=
+= P_SpawnPlayerMissile
+=
+= Tries to aim at a nearby monster
+================
+*/
+
+AActor *P_SpawnPlayerMissile (AActor *source, double x, double y, double z,
+							  PClassActor *type, DAngle angle, FTranslatedLineTarget *pLineTarget, AActor **pMissileActor,
+							  bool nofreeaim, bool noautoaim, int aimflags)
+{
+	if (pMissileActor != nullptr)
+		*pMissileActor = nullptr;
+
+	if (source == nullptr || type == nullptr)
+	{
+		return nullptr;
+	}
+	aimflags &= ~ALF_IGNORENOAUTOAIM; // just to be safe.
+
+	static const double angdiff[3] = { -5.625, 5.625, 0 };
+	DAngle an = angle;
+	DAngle pitch;
+	FTranslatedLineTarget scratch;
+	AActor *defaultobject = GetDefaultByType(type);
+	DAngle vrange = DAngle::fromDeg(nofreeaim ? 35. : 0.);
+
+	if (!pLineTarget) pLineTarget = &scratch;
+	if (!(aimflags & ALF_NOWEAPONCHECK) && source->player && source->player->ReadyWeapon && ((source->player->ReadyWeapon->IntVar(NAME_WeaponFlags) & WIF_NOAUTOAIM) || noautoaim))
+	{
+		// Keep exactly the same angle and pitch as the player's own aim
+		an = angle;
+		pitch = source->Angles.Pitch;
+		pLineTarget->linetarget = NULL;
+	}
+	else // see which target is to be aimed at
+	{
+		// [XA] If MaxTargetRange is defined in the spawned projectile, use this as the
+		//      maximum range for the P_AimLineAttack call later; this allows MaxTargetRange
+		//      to function as a "maximum tracer-acquisition range" for seeker missiles.
+		double linetargetrange = defaultobject->maxtargetrange > 0 ? defaultobject->maxtargetrange*64 : 16*64.;
+
+		int i = 2;
+		do
+		{
+			an = angle + DAngle::fromDeg(angdiff[i]);
+			pitch = P_AimLineAttack (source, an, linetargetrange, pLineTarget, vrange, aimflags);
+
+			if (source->player != NULL &&
+				!nofreeaim &&
+				source->Level->IsFreelookAllowed() &&
+				source->player->userinfo.GetAimDist() <= 0.5)
+			{
+				break;
+			}
+		} while (pLineTarget->linetarget == NULL && --i >= 0);
+
+		if (pLineTarget->linetarget == NULL)
+		{
+			an = angle;
+			if (nofreeaim || !source->Level->IsFreelookAllowed())
+			{
+				pitch = nullAngle;
+			}
+		}
+	}
+
+	if (z != ONFLOORZ && z != ONCEILINGZ)
+	{
+		// Doom spawns missiles 4 units lower than hitscan attacks for players.
+		z += source->Center() - source->Floorclip + source->AttackOffset(-4);
+		// Do not fire beneath the floor.
+		if (z < source->floorz)
+		{
+			z = source->floorz;
+		}
+	}
+	DVector3 pos = source->Vec2OffsetZ(x, y, z);
+	AActor *MissileActor = Spawn (source->Level, type, pos, ALLOW_REPLACE);
+	if (pMissileActor) *pMissileActor = MissileActor;
+	MissileActor->target = source;
+	P_PlaySpawnSound(MissileActor, source);
+	MissileActor->Angles.Yaw = an;
+	if (MissileActor->flags3 & (MF3_FLOORHUGGER | MF3_CEILINGHUGGER))
+	{
+		MissileActor->VelFromAngle();
+	}
+	else
+	{
+		MissileActor->Vel3DFromAngle(pitch, MissileActor->Speed);
+	}
+
+	if (MissileActor->flags4 & MF4_SPECTRAL)
+	{
+		MissileActor->SetFriendPlayer(source->player);
+	}
+	if (P_CheckMissileSpawn (MissileActor, source->radius))
+	{
+		return MissileActor;
+	}
+	return NULL;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, SpawnPlayerMissile)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_CLASS(type, AActor);
+	PARAM_ANGLE(angle);
+	PARAM_FLOAT(x);
+	PARAM_FLOAT(y);
+	PARAM_FLOAT(z);
+	PARAM_OUTPOINTER(lt, FTranslatedLineTarget);
+	PARAM_BOOL(nofreeaim);
+	PARAM_BOOL(noautoaim);
+	PARAM_INT(aimflags);
+	AActor *missileactor;
+	if (angle == DAngle::fromDeg(1e37)) angle = self->Angles.Yaw;
+	AActor *misl = P_SpawnPlayerMissile(self, x, y, z, type, angle, lt, &missileactor, nofreeaim, noautoaim, aimflags);
+	if (numret > 0) ret[0].SetObject(misl);
+	if (numret > 1) ret[1].SetObject(missileactor), numret = 2;
+	return numret;
+}
+
+int AActor::GetTeam()
+{
+	if (player)
+	{
+		return player->userinfo.GetTeam();
+	}
+
+	int myTeam = DesignatedTeam;
+
+	// Check for monsters that belong to a player on the team but aren't part of the team themselves.
+	if (myTeam == TEAM_NONE && FriendPlayer != 0)
+	{
+		myTeam = Level->Players[FriendPlayer - 1]->userinfo.GetTeam();
+	}
+	return myTeam;
+
+}
+
+bool AActor::IsTeammate (AActor *other)
+{
+	if (!other)
+	{
+		return false;
+	}
+	else if (!deathmatch && player && other->player)
+	{
+		return (!((flags ^ other->flags) & MF_FRIENDLY));
+	}
+	else if (teamplay)
+	{
+		int myTeam = GetTeam();
+		int otherTeam = other->GetTeam();
+
+		return (myTeam != TEAM_NONE && myTeam == otherTeam);
+	}
+	return false;
+}
+
+//==========================================================================
+//
+// AActor :: GetSpecies
+//
+// Species is defined as the lowest base class that is a monster
+// with no non-monster class in between. If the actor specifies an explicit
+// species (i.e. not 'None'), that is used. This is virtualized, so special
+// monsters can change this behavior if they like.
+//
+//==========================================================================
+
+FName AActor::GetSpecies()
+{
+	if (Species != NAME_None)
+	{
+		return Species;
+	}
+
+	PClassActor *thistype = GetClass();
+
+	if (GetDefaultByType(thistype)->flags3 & MF3_ISMONSTER)
+	{
+		while (thistype->ParentClass)
+		{
+			if (GetDefaultByType(thistype->ParentClass)->flags3 & MF3_ISMONSTER)
+				thistype = static_cast<PClassActor *>(thistype->ParentClass);
+			else
+				break;
+		}
+	}
+	return Species = thistype->TypeName; // [GZ] Speeds up future calls.
+}
+
+//==========================================================================
+//
+// AActor :: IsFriend
+//
+// Checks if two monsters have to be considered friendly.
+//
+//==========================================================================
+
+bool AActor::IsFriend (AActor *other)
+{
+	if (flags & other->flags & MF_FRIENDLY)
+	{
+		if (deathmatch && teamplay)
+			return IsTeammate(other) ||
+				(FriendPlayer != 0 && other->FriendPlayer != 0 &&
+					Level->Players[FriendPlayer-1]->mo->IsTeammate(Level->Players[other->FriendPlayer-1]->mo));
+
+		return !deathmatch ||
+			FriendPlayer == other->FriendPlayer ||
+			FriendPlayer == 0 ||
+			other->FriendPlayer == 0 ||
+			Level->Players[FriendPlayer-1]->mo->IsTeammate(Level->Players[other->FriendPlayer-1]->mo);
+	}
+	// [SP] If friendly flags match, then they are on the same team.
+	/*if (!((flags ^ other->flags) & MF_FRIENDLY))
+		return true;*/
+	return false;
+}
+
+//==========================================================================
+//
+// AActor :: IsHostile
+//
+// Checks if two monsters have to be considered hostile under any circumstances
+//
+//==========================================================================
+
+bool AActor::IsHostile (AActor *other)
+{
+	// Both monsters are non-friendlies so hostilities depend on infighting settings
+	if (!((flags | other->flags) & MF_FRIENDLY)) return false;
+
+	// Both monsters are friendly and belong to the same player if applicable.
+	if (flags & other->flags & MF_FRIENDLY)
+	{
+		if (deathmatch && teamplay)
+			return !IsTeammate(other) &&
+				!(FriendPlayer != 0 && other->FriendPlayer != 0 &&
+					Level->Players[FriendPlayer-1]->mo->IsTeammate(Level->Players[other->FriendPlayer-1]->mo));
+
+		return deathmatch &&
+			FriendPlayer != other->FriendPlayer &&
+			FriendPlayer !=0 &&
+			other->FriendPlayer != 0 &&
+			!Level->Players[FriendPlayer-1]->mo->IsTeammate(Level->Players[other->FriendPlayer-1]->mo);
+	}
+	return true;
+}
+
+//==========================================================================
+//
+// AActor :: DoSpecialDamage
+//
+// override this for special damage effects.
+//
+//==========================================================================
+
+int AActor::DoSpecialDamage (AActor *target, int damage, FName damagetype)
+{
+	if (target->player && target->player->mo == target && damage < 1000 &&
+		(target->player->cheats & CF_GODMODE || target->player->cheats & CF_GODMODE2))
+	{
+		return -1;
+	}
+	else
+	{
+		if (target->player)
+		{
+			// Only do this for old style poison damage.
+			if (PoisonDamage > 0 && PoisonDuration == INT_MIN)
+			{
+				P_PoisonPlayer (target->player, this, this->target, PoisonDamage);
+				damage >>= 1;
+			}
+		}
+
+		return damage;
+	}
+}
+
+DEFINE_ACTION_FUNCTION(AActor, DoSpecialDamage)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_OBJECT_NOT_NULL(target, AActor);
+	PARAM_INT(damage);
+	PARAM_NAME(damagetype);
+	PARAM_INT(flags); //[MC] Only needed for Super.DoSpecialDamage() calls to maintain consistency for all parameters
+	PARAM_ANGLE(angle);
+
+	ACTION_RETURN_INT(self->DoSpecialDamage(target, damage, damagetype));
+}
+
+int AActor::CallDoSpecialDamage(AActor *target, int damage, FName damagetype, int flags, DAngle angle)
+{
+	IFVIRTUAL(AActor, DoSpecialDamage)
+	{
+		// Without the type cast this picks the 'void *' assignment...
+		VMValue params[6] = {(DObject *)this, (DObject *)target, damage, damagetype.GetIndex(), flags, angle.Degrees() };
+		VMReturn ret;
+		int retval;
+		ret.IntAt(&retval);
+		VMCall(func, params, 6, &ret, 1);
+		return retval;
+	}
+	else return DoSpecialDamage(target, damage, damagetype);
+
+}
+
+//==========================================================================
+//
+// AActor :: TakeSpecialDamage
+//
+//==========================================================================
+
+int AActor::TakeSpecialDamage (AActor *inflictor, AActor *source, int damage, FName damagetype)
+{
+	FState *death;
+
+	// If the actor does not have a corresponding death state, then it does not take damage.
+	// Note that DeathState matches every kind of damagetype, so an actor has that, it can
+	// be hurt with any type of damage. Exception: Massacre damage always succeeds, because
+	// it needs to work.
+
+	// Always kill if there is a regular death state or no death states at all.
+	if (FindState (NAME_Death) != NULL || !HasSpecialDeathStates() || damagetype == NAME_Massacre)
+	{
+		return damage;
+	}
+
+	if (inflictor && inflictor->DeathType != NAME_None)
+		damagetype = inflictor->DeathType;
+
+	if (damagetype == NAME_Ice)
+	{
+		death = FindState (NAME_Death, NAME_Ice, true);
+		if (death == NULL && !deh.NoAutofreeze && !(flags4 & MF4_NOICEDEATH) &&
+			(player || (flags3 & MF3_ISMONSTER)))
+		{
+			death = FindState(NAME_GenericFreezeDeath);
+		}
+	}
+	else
+	{
+		death = FindState (NAME_Death, damagetype);
+	}
+	return (death == NULL) ? -1 : damage;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, TakeSpecialDamage)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_OBJECT(inflictor, AActor);
+	PARAM_OBJECT(source, AActor);
+	PARAM_INT(damage);
+	PARAM_NAME(damagetype);
+	PARAM_INT(flags); //[MC] Only needed for Super.TakeSpecialDamage() calls to maintain consistency for all parameters
+	PARAM_ANGLE(angle);
+
+	ACTION_RETURN_INT(self->TakeSpecialDamage(inflictor, source, damage, damagetype));
+}
+
+int AActor::CallTakeSpecialDamage(AActor *inflictor, AActor *source, int damage, FName damagetype, int flags, DAngle angle)
+{
+	IFVIRTUAL(AActor, TakeSpecialDamage)
+	{
+		VMValue params[7] = { (DObject*)this, inflictor, source, damage, damagetype.GetIndex(), flags, angle.Degrees() };
+		VMReturn ret;
+		int retval;
+		ret.IntAt(&retval);
+		VMCall(func, params, 7, &ret, 1);
+		return retval;
+	}
+	else return TakeSpecialDamage(inflictor, source, damage, damagetype);
+
+}
+
+void AActor::Crash()
+{
+	// [RC] Weird that this forces the Crash state regardless of flag.
+	if(!(flags6 & MF6_DONTCORPSE))
+	{
+	if (((flags & MF_CORPSE) || (flags6 & MF6_KILLED)) &&
+		!(flags3 & MF3_CRASHED) &&
+		!(flags & MF_ICECORPSE))
+	{
+		FState *crashstate = NULL;
+
+		int gibh = GetGibHealth();
+		if (DamageType != NAME_None)
+		{
+			if (health < gibh)
+			{ // Extreme death
+				FName labels[] = { NAME_Crash, NAME_Extreme, DamageType };
+				crashstate = FindState (3, labels, true);
+			}
+			if (crashstate == NULL)
+			{ // Normal death
+				crashstate = FindState(NAME_Crash, DamageType, true);
+			}
+		}
+		if (crashstate == NULL)
+		{
+			if (health < gibh)
+			{ // Extreme death
+				crashstate = FindState(NAME_Crash, NAME_Extreme);
+			}
+			else
+			{ // Normal death
+				crashstate = FindState(NAME_Crash);
+			}
+		}
+		if (crashstate != NULL) SetState(crashstate);
+		// Set MF3_CRASHED regardless of the presence of a crash state
+		// so this code doesn't have to be executed repeatedly.
+		flags3 |= MF3_CRASHED;
+	}
+	}
+}
+
+void AActor::SetIdle(bool nofunction)
+{
+	FState *idle = FindState (NAME_Idle);
+	if (idle == NULL) idle = SpawnState;
+	SetState(idle, nofunction);
+}
+
+int AActor::SpawnHealth() const
+{
+	int defhealth = StartHealth ? StartHealth : GetDefault()->health;
+	if (!(flags3 & MF3_ISMONSTER) || defhealth == 0)
+	{
+		return defhealth;
+	}
+	else if (flags & MF_FRIENDLY)
+	{
+		int adj = int(defhealth * G_SkillProperty(SKILLP_FriendlyHealth));
+		return (adj <= 0) ? 1 : adj;
+	}
+	else
+	{
+		int adj = int(defhealth * G_SkillProperty(SKILLP_MonsterHealth));
+		return (adj <= 0) ? 1 : adj;
+	}
+}
+
+int AActor::GetMaxHealth(bool withupgrades) const
+{
+	int ret = 100;
+	IFVIRTUAL(AActor, GetMaxHealth)
+	{
+		VMValue param[] = { const_cast<AActor*>(this), withupgrades };
+		VMReturn r(&ret);
+		VMCall(func, param, 2, &r, 1);
+	}
+	return ret;
+}
+
+FState *AActor::GetRaiseState()
+{
+	if (!(flags & MF_CORPSE))
+	{
+		return NULL;	// not a monster
+	}
+
+	if (tics != -1 && // not lying still yet
+		!state->GetCanRaise()) // or not ready to be raised yet
+	{
+		return NULL;
+	}
+
+	if (IsKindOf(NAME_PlayerPawn))
+	{
+		return NULL;	// do not resurrect players
+	}
+
+	return FindState(NAME_Raise);
+}
+
+void AActor::Revive()
+{
+	AActor *info = GetDefault();
+	FLinkContext ctx;
+
+	bool flagchange = (flags & (MF_NOBLOCKMAP | MF_NOSECTOR)) != (info->flags & (MF_NOBLOCKMAP | MF_NOSECTOR));
+
+	if (flagchange) UnlinkFromWorld(&ctx);
+	flags = info->flags;
+	if (flagchange) LinkToWorld(&ctx);
+	flags2 = info->flags2;
+	flags3 = info->flags3;
+	flags4 = info->flags4;
+	flags5 = info->flags5;
+	flags6 = info->flags6;
+	flags7 = info->flags7;
+	flags8 = info->flags8;
+	if (SpawnFlags & MTF_FRIENDLY) flags |= MF_FRIENDLY;
+	DamageType = info->DamageType;
+	health = SpawnHealth();
+	target = nullptr;
+	lastenemy = nullptr;
+
+	// Make sure to clear poison damage.
+	PoisonDamageReceived = 0;
+	PoisonDamageTypeReceived = NAME_None;
+	PoisonDurationReceived = 0;
+	PoisonPeriodReceived = 0;
+	Poisoner = nullptr;
+	if (player != nullptr)
+	{
+		player->poisoncount = 0;
+		player->poisoner = nullptr;
+		player->poisontype = player->poisonpaintype = NAME_None;
+	}
+
+	// [RH] If it's a monster, it gets to count as another kill
+	if (CountsAsKill())
+	{
+		Level->total_monsters++;
+	}
+
+	IFOVERRIDENVIRTUALPTRNAME(this, NAME_Actor, OnRevive)
+	{
+		VMCallVoid<AActor*>(func, this);
+	}
+	// [ZZ] resurrect hook
+	Level->localEventManager->WorldThingRevived(this);
+}
+
+int AActor::GetGibHealth() const
+{
+	IFVIRTUAL(AActor, GetGibHealth)
+	{
+		VMValue params[] = { (DObject*)this };
+		int h;
+		VMReturn ret(&h);
+		VMCall(func, params, 1, &ret, 1);
+		return h;
+	}
+	return -SpawnHealth();
+}
+
+// killough 11/98:
+// Whether an object is "sentient" or not. Used for environmental influences.
+// (left precisely the same as MBF even though it doesn't make much sense.)
+bool AActor::IsSentient() const
+{
+	return health > 0 && SeeState != NULL;
+}
+
+FSharedStringArena AActor::mStringPropertyData;
+
+const char *AActor::GetTag(const char *def) const
+{
+	if (Tag != NULL)
+	{
+		const char *tag = Tag->GetChars();
+		if (tag[0] == '$')
+		{
+			return GStrings.GetString(tag + 1);
+		}
+		else
+		{
+			return tag;
+		}
+	}
+	else if (def)
+	{
+		return def;
+	}
+	else
+	{
+		return GetClass()->TypeName.GetChars();
+	}
+}
+
+void AActor::SetTag(const char *def)
+{
+	if (def == NULL || *def == 0) Tag = nullptr;
+	else Tag = mStringPropertyData.Alloc(def);
+}
+
+const char *AActor::GetCharacterName() const
+{
+	if (Conversation && Conversation->SpeakerName.Len() != 0)
+	{
+		const char *cname = Conversation->SpeakerName.GetChars();
+		if (cname[0] == '$')
+		{
+			return GStrings.GetString(cname + 1);
+		}
+		else return cname;
+	}
+	return GetTag();
+}
+
+void AActor::ClearCounters()
+{
+	if (CountsAsKill() && health > 0)
+	{
+		Level->total_monsters--;
+		flags &= ~MF_COUNTKILL;
+	}
+	// Same, for items
+	if (flags & MF_COUNTITEM)
+	{
+		Level->total_items--;
+		flags &= ~MF_COUNTITEM;
+	}
+	// And finally for secrets
+	if (flags5 & MF5_COUNTSECRET)
+	{
+		Level->total_secrets--;
+		flags5 &= ~MF5_COUNTSECRET;
+	}
+}
+
+int AActor::GetModifiedDamage(FName damagetype, int damage, bool passive, AActor *inflictor, AActor *source, int flags, DAngle angle)
+{
+	auto inv = Inventory;
+	while (inv != nullptr && !(inv->ObjectFlags & OF_EuthanizeMe))
+	{
+		auto nextinv = inv->Inventory;
+		IFVIRTUALPTRNAME(inv, NAME_Inventory, ModifyDamage)
+		{
+			VMValue params[9] = { (DObject*)inv, damage, damagetype.GetIndex(), &damage, passive, inflictor, source, flags, angle.Degrees() };
+			VMCall(func, params, 9, nullptr, 0);
+		}
+		inv = nextinv;
+	}
+	return damage;
+}
+
+int AActor::ApplyDamageFactor(FName damagetype, int damage) const
+{
+	damage = int(damage * DamageFactor);
+	if (damage > 0)
+	{
+		damage = DamageTypeDefinition::ApplyMobjDamageFactor(damage, damagetype, &GetInfo()->DamageFactors);
+	}
+	return damage;
+}
+
+void AActor::SetTranslation(FName trname)
+{
+	// There is no constant for the empty name...
+	if (trname.GetChars()[0] == 0)
+	{
+		// an empty string resets to the default
+		Translation = GetDefault()->Translation;
+		return;
+	}
+
+	auto tnum = R_FindCustomTranslation(trname);
+	if (tnum != INVALID_TRANSLATION)
+	{
+		Translation = tnum;
+	}
+	// silently ignore if the name does not exist, this would create some insane message spam otherwise.
+}
+
+//---------------------------------------------------------------------------
+//
+// PROP A_RestoreSpecialPosition
+//
+//---------------------------------------------------------------------------
+static FRandom pr_restore("RestorePos");
+
+void AActor::RestoreSpecialPosition()
+{
+	// Move item back to its original location
+	DVector2 sp = SpawnPoint.XY();
+
+	FLinkContext ctx;
+	UnlinkFromWorld(&ctx);
+	SetXY(sp);
+	LinkToWorld(&ctx, true);
+	SetZ(Sector->floorplane.ZatPoint(sp));
+	P_FindFloorCeiling(this, FFCF_ONLYSPAWNPOS | FFCF_NOPORTALS);	// no portal checks here so that things get spawned in this sector.
+
+	if (flags & MF_SPAWNCEILING)
+	{
+		SetZ(ceilingz - Height - SpawnPoint.Z);
+	}
+	else if (flags2 & MF2_SPAWNFLOAT)
+	{
+		double space = ceilingz - Height - floorz;
+		if (space > 48)
+		{
+			space -= 40;
+			SetZ((space * pr_restore()) / 256. + floorz + 40);
+		}
+		else
+		{
+			SetZ(floorz);
+		}
+	}
+	else
+	{
+		SetZ(SpawnPoint.Z + floorz);
+	}
+	// Redo floor/ceiling check, in case of 3D floors and portals
+	P_FindFloorCeiling(this, FFCF_SAMESECTOR | FFCF_ONLY3DFLOORS | FFCF_3DRESTRICT);
+	if (Z() < floorz)
+	{ // Do not reappear under the floor, even if that's where we were for the
+	  // initial spawn.
+		SetZ(floorz);
+	}
+	if ((flags & MF_SOLID) && (Top() > ceilingz))
+	{ // Do the same for the ceiling.
+		SetZ(ceilingz - Height);
+	}
+	// Do not interpolate from the position the actor was at when it was
+	// picked up, in case that is different from where it is now.
+	ClearInterpolation();
+}
+
+//----------------------------------------------------------------------------
+//
+// DropItem handling
+//
+//----------------------------------------------------------------------------
+
+DEFINE_FIELD(FDropItem, Next)
+DEFINE_FIELD(FDropItem, Name)
+DEFINE_FIELD(FDropItem, Probability)
+DEFINE_FIELD(FDropItem, Amount)
+
+void PrintMiscActorInfo(AActor *query)
+{
+	if (query)
+	{
+		int flagi;
+		int querystyle = STYLE_Count;
+		for (int style = STYLE_None; style < STYLE_Count; ++style)
+		{ // Check for a legacy render style that matches.
+			if (LegacyRenderStyles[style] == query->RenderStyle)
+			{
+				querystyle = style;
+				break;
+			}
+		}
+		static const char * renderstyles[]= {"None", "Normal", "Fuzzy", "SoulTrans",
+			"OptFuzzy", "Stencil", "Translucent", "Add", "Shaded", "TranslucentStencil",
+			"Shadow", "Subtract", "AddStencil", "AddShaded"};
+
+		FLineSpecial *spec = P_GetLineSpecialInfo(query->special);
+
+		Printf("%s @ %p has the following flags:\n   flags: %x", query->GetTag(), query, query->flags.GetValue());
+		for (flagi = 0; flagi <= 31; flagi++)
+			if (query->flags & ActorFlags::FromInt(1<<flagi)) Printf(" %s", FLAG_NAME(1<<flagi, flags));
+		Printf("\n   flags2: %x", query->flags2.GetValue());
+		for (flagi = 0; flagi <= 31; flagi++)
+			if (query->flags2 & ActorFlags2::FromInt(1<<flagi)) Printf(" %s", FLAG_NAME(1<<flagi, flags2));
+		Printf("\n   flags3: %x", query->flags3.GetValue());
+		for (flagi = 0; flagi <= 31; flagi++)
+			if (query->flags3 & ActorFlags3::FromInt(1<<flagi)) Printf(" %s", FLAG_NAME(1<<flagi, flags3));
+		Printf("\n   flags4: %x", query->flags4.GetValue());
+		for (flagi = 0; flagi <= 31; flagi++)
+			if (query->flags4 & ActorFlags4::FromInt(1<<flagi)) Printf(" %s", FLAG_NAME(1<<flagi, flags4));
+		Printf("\n   flags5: %x", query->flags5.GetValue());
+		for (flagi = 0; flagi <= 31; flagi++)
+			if (query->flags5 & ActorFlags5::FromInt(1<<flagi)) Printf(" %s", FLAG_NAME(1<<flagi, flags5));
+		Printf("\n   flags6: %x", query->flags6.GetValue());
+		for (flagi = 0; flagi <= 31; flagi++)
+			if (query->flags6 & ActorFlags6::FromInt(1<<flagi)) Printf(" %s", FLAG_NAME(1<<flagi, flags6));
+		Printf("\n   flags7: %x", query->flags7.GetValue());
+		for (flagi = 0; flagi <= 31; flagi++)
+			if (query->flags7 & ActorFlags7::FromInt(1<<flagi)) Printf(" %s", FLAG_NAME(1<<flagi, flags7));
+		Printf("\n   flags8: %x", query->flags8.GetValue());
+		for (flagi = 0; flagi <= 31; flagi++)
+			if (query->flags8 & ActorFlags8::FromInt(1<<flagi)) Printf(" %s", FLAG_NAME(1<<flagi, flags8));
+		Printf("\n   flags9: %x", query->flags9.GetValue());
+		for (flagi = 0; flagi <= 31; flagi++)
+			if (query->flags9 & ActorFlags9::FromInt(1 << flagi)) Printf(" %s", FLAG_NAME(1 << flagi, flags9));
+		Printf("\nBounce flags: %x\nBounce factors: f:%f, w:%f",
+			query->BounceFlags.GetValue(), query->bouncefactor,
+			query->wallbouncefactor);
+		/*for (flagi = 0; flagi < 31; flagi++)
+			if (query->BounceFlags & 1<<flagi) Printf(" %s", flagnamesb[flagi]);*/
+		Printf("\nRender style = %i:%s, alpha %f\nRender flags: %x",
+			querystyle, ((unsigned)querystyle < countof(renderstyles) ? renderstyles[querystyle] : "Custom"),
+			query->Alpha, query->renderflags.GetValue());
+		/*for (flagi = 0; flagi < 31; flagi++)
+			if (query->renderflags & 1<<flagi) Printf(" %s", flagnamesr[flagi]);*/
+		Printf("\nSpecial+args: %s(%i, %i, %i, %i, %i)\nspecial1: %i, special2: %i.",
+			(spec ? spec->name : "None"),
+			query->args[0], query->args[1], query->args[2], query->args[3],
+			query->args[4],	query->special1, query->special2);
+		Printf("\nTID: %d", query->tid);
+		Printf("\nCoord= x: %f, y: %f, z:%f, floor:%f, ceiling:%f, height= %f",
+			query->X(), query->Y(), query->Z(),
+			query->floorz, query->ceilingz, query->Height);
+		Printf("\nSpeed= %f, velocity= x:%f, y:%f, z:%f, combined:%f.\n",
+			query->Speed, query->Vel.X, query->Vel.Y, query->Vel.Z, query->Vel.Length());
+		Printf("Scale: x:%f, y:%f\n", query->Scale.X, query->Scale.Y);
+		Printf("FriendlySeeBlocks: %d\n", query->friendlyseeblocks);
+		Printf("Target: %s\n", query->target ? query->target->GetClass()->TypeName.GetChars() : "-");
+		Printf("Last enemy: %s\n", query->lastenemy ? query->lastenemy->GetClass()->TypeName.GetChars() : "-");
+		auto sn = FState::StaticGetStateName(query->state);
+		Printf("State:%s, Tics: %d\n", sn.GetChars(), query->tics);
+	}
+}

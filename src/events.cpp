@@ -2409,3 +2409,11 @@ void DStaticEventHandler::OnDestroy()
 // this is kinda like puke, except it distinguishes between local events and playsim events.
 CCMD(interfaceevent)
 {
+		int arg[3] = { 0, 0, 0 };
+		int argn = min<int>(argc - 2, countof(arg));
+		for (int i = 0; i < argn; i++)
+			arg[i] = atoi(argv[2 + i]);
+		// call networked
+		primaryLevel->localEventManager->SendNetworkEvent(argv[1], arg[0], arg[1], arg[2], true);
+	}
+}
