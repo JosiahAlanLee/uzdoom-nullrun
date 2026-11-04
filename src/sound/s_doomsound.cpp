@@ -1140,10 +1140,13 @@ void DoomSoundEngine::CalcPosVel(int type, const void* source, const float pt[3]
 // One bounded Dijkstra flood per listener every four tics, shared by all voices.
 float DoomSoundEngine::GetOcclusion(const FVector3& pos)
 {
- auto listenerActor = static_cast<const AActor*>(listener.ListenerObject);
- if (!listenerActor || !listener.valid) return 0.f;
+ // ListenerObject is an untracked identity pointer, not safe to dereference
+ // while a map/camera is being replaced. Wait for a matching live listener.
+ AActor* listenerActor = players[consoleplayer].camera;
+ if (!listenerActor || !listener.valid || listener.ListenerObject != listenerActor) return 0.f;
  auto level = listenerActor->Level;
  auto from = listenerActor->Sector;
+ if (!level || !from) return 0.f;
  auto to = level->PointInSector(pos.X, pos.Z);
  // Displaced/linked portals require a portal-space path, not a false wall.
  if (from->PortalGroup != to->PortalGroup) return 0.f;
