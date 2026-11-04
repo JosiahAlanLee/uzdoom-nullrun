@@ -917,6 +917,9 @@ OpenALSoundRenderer::OpenALSoundRenderer()
 #undef LOAD_DEV_FUNC
 #undef LOAD_FUNC
 
+CVAR(Bool, snd_occlusion, false, CVAR_ARCHIVE)
+CVAR(Bool, snd_occlusion_debug, false, 0)
+
 OpenALSoundRenderer::~OpenALSoundRenderer()
 {
 	if(!Device)
@@ -936,6 +939,8 @@ OpenALSoundRenderer::~OpenALSoundRenderer()
 
 	alDeleteSources(Sources.Size(), &Sources[0]);
 	Sources.Clear();
+	for (auto& item : OcclusionFilters) alDeleteFilters(1, &item.second.Filter);
+	OcclusionFilters.clear();
 	FreeSfx.Clear();
 	SfxGroup.Clear();
 	PausableSfx.Clear();
@@ -1524,6 +1529,7 @@ FISoundChannel *OpenALSoundRenderer::StartSound3D(SoundHandle sfx, SoundListener
 	if(getALError() != AL_NO_ERROR)
 		return NULL;
 
+	if (snd_occlusion && EnvSlot && !(chanflags & SNDF_NOREVERB)) ApplyOcclusion(source, pos, true);
 	alSourcei(source, AL_BUFFER, buffer);
 	if((chanflags&SNDF_NOPAUSE) || !SFXPaused)
 		alSourcePlay(source);
@@ -1581,6 +1587,14 @@ void OpenALSoundRenderer::StopChannel(FISoundChannel *chan)
 {
 	if(chan == NULL || chan->SysChannel == NULL)
 		return;
+
+	auto occluded = OcclusionFilters.empty() ? OcclusionFilters.end() : OcclusionFilters.find(GET_PTRID(chan->SysChannel));
+	if (occluded != OcclusionFilters.end())
+	{
+		alSourcei(GET_PTRID(chan->SysChannel),AL_DIRECT_FILTER,EnvFilters[0]);
+		alSource3i(GET_PTRID(chan->SysChannel),AL_AUXILIARY_SEND_FILTER,EnvSlot,0,EnvFilters[1]);
+		alDeleteFilters(1,&occluded->second.Filter); OcclusionFilters.erase(occluded);
+	}
 
 	ALuint source = GET_PTRID(chan->SysChannel);
 	// Release first, so it can be properly marked as evicted if it's being killed
@@ -1706,6 +1720,46 @@ void OpenALSoundRenderer::Sync(bool sync)
 	}
 }
 
+// Filters are allocated lazily only for enabled spatial SFX. Filter gain also
+// attenuates the wet send, so reverb cannot bypass a closed door's transmission.
+void OpenALSoundRenderer::RefreshOcclusionFilter(ALuint source, OcclusionState& state)
+{
+ float gain=expf(-1.0f*state.Amount), hf=expf(-3.0f*state.Amount);
+ if (WasInWater && *snd_waterreverb) hf *= .125f;
+ alFilterf(state.Filter,AL_LOWPASS_GAIN,gain);
+ alFilterf(state.Filter,AL_LOWPASS_GAINHF,hf);
+ alSourcei(source,AL_DIRECT_FILTER,state.Filter);
+ alSource3i(source,AL_AUXILIARY_SEND_FILTER,EnvSlot,0,state.Filter);
+}
+
+void OpenALSoundRenderer::ApplyOcclusion(ALuint source, const FVector3& pos, bool initial)
+{
+ double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+ auto& state=OcclusionFilters[source];
+ if (!state.Filter)
+ {
+  alGenFilters(1,&state.Filter); alFilteri(state.Filter,AL_FILTER_TYPE,AL_FILTER_LOWPASS);
+  if (alGetError()!=AL_NO_ERROR) { if(state.Filter) alDeleteFilters(1,&state.Filter); OcclusionFilters.erase(source); return; }
+  initial=true;
+ }
+ bool queried=initial || now-state.Queried >= 4./35.;
+ double costMicros=0;
+ if (queried)
+ {
+  state.Target=soundEngine->GetOcclusion(pos); state.Queried=now;
+  if (snd_occlusion_debug) costMicros=1.e6*(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()-now);
+ }
+ if (initial) state.Amount=state.Target;
+ else
+ {
+  float alpha=1.f-expf(-float(clamp(now-state.Updated,0.,.1))/.16f);
+  state.Amount += (state.Target-state.Amount)*alpha;
+ }
+ state.Updated=now;
+ RefreshOcclusionFilter(source,state);
+ if (queried && snd_occlusion_debug) Printf("ACOUSTIC source=%u target=%.4f amount=%.4f gain=%.4f hf=%.4f query_us=%.1f xyz=%.1f,%.1f,%.1f\n",source,state.Target,state.Amount,expf(-state.Amount),expf(-3*state.Amount),costMicros,pos.X,pos.Z,pos.Y);
+}
+
 void OpenALSoundRenderer::UpdateSoundParams3D(SoundListener *listener, FISoundChannel *chan, bool areasound, const FVector3 &pos, const FVector3 &vel)
 {
 	if(chan == NULL || chan->SysChannel == NULL)
@@ -1735,6 +1789,17 @@ void OpenALSoundRenderer::UpdateSoundParams3D(SoundListener *listener, FISoundCh
 		alSource3f(source, AL_POSITION, pos[0], pos[1], -pos[2]);
 	}
 	alSource3f(source, AL_VELOCITY, vel[0], vel[1], -vel[2]);
+	if (snd_occlusion && EnvSlot && !(chan->ChanFlags & CHANF_UI)) ApplyOcclusion(source, pos, false);
+	else if (!OcclusionFilters.empty())
+	{
+		auto it = OcclusionFilters.find(source);
+		if (it != OcclusionFilters.end())
+		{
+			alSourcei(source, AL_DIRECT_FILTER, EnvFilters[0]);
+			alSource3i(source, AL_AUXILIARY_SEND_FILTER, EnvSlot, 0, EnvFilters[1]);
+			alDeleteFilters(1, &it->second.Filter); OcclusionFilters.erase(it);
+		}
+	}
 	getALError();
 }
 
@@ -1863,6 +1928,8 @@ void OpenALSoundRenderer::UpdateListener(SoundListener *listener)
 		}
 		getALError();
 	}
+	if (snd_occlusion) for (auto& item : OcclusionFilters) RefreshOcclusionFilter(item.first,item.second);
+
 }
 
 void OpenALSoundRenderer::UpdateSounds()

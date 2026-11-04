@@ -24,6 +24,10 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <queue>
+#include <vector>
+#include <functional>
+#include "p_trace.h"
 
 #ifdef _WIN32
 #include <io.h>
@@ -69,6 +73,11 @@ void S_AddLocalSndInfo(int lump);
 class DoomSoundEngine : public SoundEngine
 {
 	// client specific parts of the sound engine go in this class.
+	float GetOcclusion(const FVector3& pos) override;
+	FLevelLocals* AcousticLevel = nullptr;
+	sector_t* AcousticListener = nullptr;
+	int AcousticTic = -100;
+	std::vector<float> AcousticCosts;
 
 	void CalcPosVel(int type, const void* source, const float pt[3], int channum, int chanflags, FSoundID soundid, FVector3* pos, FVector3* vel, FSoundChan *) override;
 	bool ValidatePosVel(int sourcetype, const void* source, const FVector3& pos, const FVector3& vel);
@@ -1125,6 +1134,66 @@ void DoomSoundEngine::CalcPosVel(int type, const void* source, const float pt[3]
 			}
 		}
 	}
+}
+
+// Audio-only propagation: never touch validcount, soundtraversed or LastHeard.
+// One bounded Dijkstra flood per listener every four tics, shared by all voices.
+float DoomSoundEngine::GetOcclusion(const FVector3& pos)
+{
+ auto listenerActor = static_cast<const AActor*>(listener.ListenerObject);
+ if (!listenerActor || !listener.valid) return 0.f;
+ auto level = listenerActor->Level;
+ auto from = listenerActor->Sector;
+ auto to = level->PointInSector(pos.X, pos.Z);
+ // Displaced/linked portals require a portal-space path, not a false wall.
+ if (from->PortalGroup != to->PortalGroup) return 0.f;
+ int tic = level->LocalWorldTimer;
+ if (AcousticLevel != level || AcousticListener != from || tic < AcousticTic ||
+     tic - AcousticTic >= 4 || AcousticCosts.size() != level->sectors.Size())
+ {
+  AcousticLevel = level; AcousticListener = from; AcousticTic = tic;
+  AcousticCosts.assign(level->sectors.Size(), 8.f);
+  using Node = std::pair<float,int>;
+  std::priority_queue<Node,std::vector<Node>,std::greater<Node>> queue;
+  AcousticCosts[from->Index()] = 0; queue.push({0,from->Index()});
+  int visits = 0, edges = 0;
+  while (!queue.empty() && visits++ < 2048 && edges < 32768)
+  {
+   auto node = queue.top(); queue.pop();
+   if (node.first != AcousticCosts[node.second]) continue;
+   auto sec = &level->sectors[node.second];
+   for (auto line : sec->Lines)
+   {
+    if (++edges > 32768) break;
+    if (!line->backsector || !line->frontsector || !(line->flags & ML_TWOSIDED)) continue;
+    auto other = line->frontsector == sec ? line->backsector : line->frontsector;
+    if (other == sec || other->PortalGroup != from->PortalGroup) continue;
+    auto middle = line->v1->fPos() + line->Delta() * .5;
+    double floor = max(sec->floorplane.ZatPoint(middle),other->floorplane.ZatPoint(middle));
+    double ceiling = min(sec->ceilingplane.ZatPoint(middle),other->ceilingplane.ZatPoint(middle));
+    // A moving door changes transmission continuously with its aperture.
+    float open = float(clamp((ceiling-floor)/64.,0.,1.));
+    float cost = node.first + .015f + 1.1f*(1.f-open)*(1.f-open);
+    if (line->flags & ML_SOUNDBLOCK) cost += .75f;
+    int i = other->Index();
+    if (cost < AcousticCosts[i]) { AcousticCosts[i]=cost; queue.push({cost,i}); }
+   }
+  }
+ }
+ DVector3 start(listener.position.X,listener.position.Z,listener.position.Y);
+ // Actor audio origins are usually their feet. Probe at a modest body height.
+ double bottom = to->floorplane.ZatPoint(pos.X,pos.Z);
+ double top = to->ceilingplane.ZatPoint(pos.X,pos.Z);
+ double z = top > bottom+2 ? clamp(double(pos.Y)+32.,bottom+1.,top-1.) : double(pos.Y)+32.;
+ DVector3 end(pos.X,pos.Z,z), delta=end-start;
+ double length=delta.Length();
+ if (length < 1.) return 0.f;
+ FTraceResults hit;
+ bool blocked=Trace(start,from,delta/length,length,0,0,nullptr,hit);
+ float cost=AcousticCosts[to->Index()];
+ if (!blocked && cost < .4f) return 0.f;
+ // Diffraction around a corner loses brightness even through an open route.
+ return min(1.7f, max(blocked ? .32f : 0.f,cost));
 }
 
 //==========================================================================
