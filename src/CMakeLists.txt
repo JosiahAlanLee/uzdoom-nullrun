@@ -1287,6 +1287,8 @@ add_executable( zdoom MACOSX_BUNDLE ${GAME_SOURCES} )
 option(NR_OSC_TEST_CVARS "Compile OSC integration-test cvars (never ship)" OFF)
 if(NR_OSC_TEST_CVARS)
     target_sources(zdoom PRIVATE ../tests/osc/engine_cvars.cpp)
+    set_source_files_properties(nr_bus.cpp common/rendering/hwrenderer/data/hw_viewpointbuffer.cpp
+        PROPERTIES COMPILE_DEFINITIONS NR_OSC_TEST_PROBE)
 endif()
 
 target_include_directories( zdoom PRIVATE ${CMAKE_BINARY_DIR} )

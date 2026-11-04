@@ -25,8 +25,9 @@ correct drift through bounded tempo bend; explicit seek/bar starts a new run and
 may reposition. Transport seconds measure running wall time since the run anchor.
 
 Two viewpoint vec4s expose (phase, barBeat, bar, effective BPM) and
-(beatsPerBar, running, external, 0). Two-dimensional passes see zeros. The internal
-clock runs with the bus off. No existing shader uses these new inputs.
+(beatsPerBar, running, external, 0). Two-dimensional passes see zeros. With the bus off both vectors and all native clock getters are zero; the
+clock performs no frame work. While enabled, getters and scene vectors share
+one published frame snapshot. No existing shader uses these new inputs.
 
 Outbound gameplay mask: 1 map_load `sii` (map/run/session), 2 kill `si`
 (class/tid), 4 player_damage `iisi` (player/damage/type/health), 8 state `sis`

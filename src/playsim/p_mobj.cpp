@@ -949,7 +949,7 @@ bool AActor::SetState (FState *newstate, bool nofunction)
 		newstate = newstate->GetNextState();
 	} while (tics == 0);
 
-	if (state != oldstate) NR_OSC_State(this);
+	if (NR_OSC_Enabled && state != oldstate) NR_OSC_StateActive(this);
 	if (GetInfo()->LightAssociations.Size() || (state && state->Light > 0) || (oldstate && oldstate->Light > 0))
 	{
 		flags8 |= MF8_RECREATELIGHTS;

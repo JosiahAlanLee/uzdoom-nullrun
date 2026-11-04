@@ -1592,8 +1592,7 @@ void D_DoomLoop ()
 			}
 			I_SetFrameTime();
 
-			NRClock::Tick();
-			NR_OSC_Poll();
+			if (NR_OSC_Enabled) NR_OSC_Frame();
 			TryRunTics (); // will run at least one tic
 			// Update display, next frame, with current state.
 			I_StartTic ();

@@ -705,7 +705,7 @@ void EventManager::WorldThingDied(AActor* actor, AActor* inflictor)
 
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
 		handler->WorldThingDied(actor, inflictor);
-	if (Level == primaryLevel && this != &staticEventManager) NR_OSC_Kill(actor);
+	if (NR_OSC_Enabled && Level == primaryLevel && this != &staticEventManager) NR_OSC_KillActive(actor);
 }
 
 bool EventManager::WorldHitscanPreFired(AActor* actor, DAngle angle, double distance, DAngle pitch, int damage, FName damageType, PClassActor *pufftype, int flags, double sz, double offsetforward, double offsetside)
@@ -805,7 +805,7 @@ void EventManager::WorldThingDamaged(AActor* actor, AActor* inflictor, AActor* s
 
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
 		handler->WorldThingDamaged(actor, inflictor, source, damage, mod, flags, angle);
-	if (Level == primaryLevel && this != &staticEventManager) NR_OSC_Damage(actor, damage, mod.GetChars());
+	if (NR_OSC_Enabled && Level == primaryLevel && this != &staticEventManager) NR_OSC_DamageActive(actor, damage, mod.GetChars());
 }
 
 void EventManager::WorldThingDestroyed(AActor* actor)
@@ -911,7 +911,7 @@ void EventManager::PlayerDied(int num)
 
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
 		handler->PlayerDied(num);
-	if (Level == primaryLevel && this != &staticEventManager) NR_OSC_PlayerDied(num);
+	if (NR_OSC_Enabled && Level == primaryLevel && this != &staticEventManager) NR_OSC_PlayerDiedActive(num);
 }
 
 void EventManager::PlayerDisconnected(int num)

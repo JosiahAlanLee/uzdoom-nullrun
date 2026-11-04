@@ -33,6 +33,14 @@ using NRSocket=int;
 static constexpr NRSocket Invalid=-1;
 #endif
 
+#ifdef NR_OSC_TEST_PROBE
+EXTERN_CVAR(Bool,nr_test_profileoff)
+EXTERN_CVAR(Bool,nr_test_traceclock)
+static uint64_t profileTicks=0,profileViews=0;
+static double profileMs=0;
+#endif
+bool NR_OSC_Enabled=false;
+namespace NRClock { ShaderData ShaderSnapshot; }
 EXTERN_CVAR(Int,nr_osc_port)
 CVAR(Int,nr_osc_send_port,0,CVAR_ARCHIVE)
 CVAR(Int,nr_osc_events,0,CVAR_ARCHIVE|CVAR_NROSC)
@@ -54,6 +62,7 @@ int peakKernel=0,session=0;
 int runId=0;
 bool runIdSet=false;
 NRClock::Clock clockCore;
+NRClock::Snapshot cachedClock{};
 using NRBounds::Slot;
 NRBounds::Ring queue;
 struct Room { FLevelLocals* level=nullptr; sector_t* sector=nullptr; } rooms[MAXPLAYERS];
@@ -227,8 +236,23 @@ void openSocket() {
     if(nr_osc_debug)Printf("NR_OSC: listening on 127.0.0.1:%d\n",int(nr_osc_port));
 }
 }
-CUSTOM_CVAR(Int,nr_osc_port,0,0) { NR_OSC_Shutdown(); }
-void NR_OSC_Shutdown() {if(sock!=Invalid)closeSocket(sock);sock=Invalid;haveSender=false;drainPending=false;queue.clear();nextOpen=0;}
+CUSTOM_CVAR(Int,nr_osc_port,0,0) {
+    NR_OSC_Shutdown();
+    NR_OSC_Enabled = self > 0 && self <= 65535;
+    if(self < 0 || self > 65535)
+        if(warn(34))Printf("NR_OSC: nr_osc_port must be 0..65535; OSC bus disabled (total=%llu)\n",(unsigned long long)warnings[34].total);
+}
+void NR_OSC_Shutdown() {
+#ifdef NR_OSC_TEST_PROBE
+    if(nr_test_profileoff)
+        Printf("NR_OFF_PROFILE ticks=%llu views=%llu clock_ms=%.9f\n",(unsigned long long)profileTicks,(unsigned long long)profileViews,profileMs);
+    profileTicks=profileViews=0;profileMs=0;
+#endif
+    if(sock!=Invalid)closeSocket(sock);
+    sock=Invalid;haveSender=false;drainPending=false;queue.clear();nextOpen=0;
+    for(auto& room:rooms)room={};
+    NR_OSC_Enabled=false;NRClock::ShaderSnapshot={};cachedClock={};clockCore={};
+}
 void NR_OSC_Poll() {
     int port=nr_osc_port;
     if(!port)return;
@@ -258,7 +282,7 @@ void NR_OSC_Poll() {
             if(e==EAGAIN || e==EWOULDBLOCK){drainPending=false;break;}
             if(e==ECONNRESET || e==ECONNREFUSED){++droppedIn;continue;}
 #endif
-            else {socketError(e);NR_OSC_Shutdown();nextOpen=I_msTimeF()+NR_OSC_SOCKET_RETRY_MS;return;}
+            else {socketError(e);auto heldClock=clockCore;NR_OSC_Shutdown();clockCore=heldClock;NR_OSC_Enabled=true;nextOpen=I_msTimeF()+NR_OSC_SOCKET_RETRY_MS;return;}
         }
         if(packets++>=NR_OSC_MAX_PACKETS_PER_FRAME){++droppedIn;++drained;continue;}
         NR_OSC_Message m;auto r=NR_OSC_ParsePacket(buf,size_t(n),m);
@@ -294,25 +318,25 @@ void NR_OSC_Poll() {
     }
 }
 void NR_OSC_MapLoaded() {++session;for(auto& r:rooms)r={};mapReply();}
-void NR_OSC_Kill(AActor* a) {
+void NR_OSC_KillActive(AActor* a) {
     if(!ready(1,2) || !a || a->player)return;
     auto m=message("/nr/game/kill","si");char name[256];if(!safeName(name,a->GetClass()->TypeName.GetChars()))return;m.s[0]=name;m.i[1]=a->tid;enqueue(m);
 }
-void NR_OSC_Damage(AActor* a,int damage,const char* mod) {
+void NR_OSC_DamageActive(AActor* a,int damage,const char* mod) {
     if(!ready(2,4) || !a || !a->player)return;
     auto m=message("/nr/game/player_damage","iisi");char name[256];if(!safeName(name,mod))return;m.i[0]=int(a->player-players);m.i[1]=damage;m.s[2]=name;m.i[3]=a->health;enqueue(m);
 }
-void NR_OSC_PlayerDied(int n) {
+void NR_OSC_PlayerDiedActive(int n) {
     if(n<0 || n>=int(MAXPLAYERS))return;
     rooms[n]={};if(!ready(5,32))return;
     auto m=message("/nr/game/player_died","i");m.i[0]=n;enqueue(m);
 }
-void NR_OSC_State(AActor* a) {
+void NR_OSC_StateActive(AActor* a) {
     if(!ready(3,8) || !a || a->Level!=primaryLevel)return;
     auto m=message("/nr/game/state","sis");char name[256],state[256];if(!safeName(name,a->GetClass()->TypeName.GetChars()))return;
     auto label=FState::StaticGetStateName(a->state,a->GetClass());if(!safeName(state,label.GetChars()))return;m.s[0]=name;m.i[1]=a->tid;m.s[2]=state;enqueue(m);
 }
-void NR_OSC_Room(player_t* p) {
+void NR_OSC_RoomActive(player_t* p) {
     if(!nr_osc_port || sock==Invalid)return;
     if(!p || !p->mo || p->mo->Level!=primaryLevel)return;
     int n=int(p-players);if(n<0 || n>=int(MAXPLAYERS))return;
@@ -321,19 +345,37 @@ void NR_OSC_Room(player_t* p) {
     r={primaryLevel,sector};
     auto m=message("/nr/game/room_enter","ii");m.i[0]=n;m.i[1]=sector->Index();enqueue(m);
 }
-void NR_OSC_SendEvent(const char* name,int a,int b,int c) {
+void NR_OSC_SendEventActive(const char* name,int a,int b,int c) {
     if(!ready(6,0))return;
     if(!NR_OSC_ValidName(name)){reject("<invalid>","bad-name");return;}
     char addr[80];snprintf(addr,sizeof(addr),"/nr/script/%s",name);auto m=message(addr,"iii");m.i[0]=a;m.i[1]=b;m.i[2]=c;enqueue(m);
 }
 namespace NRClock {
-void Tick() {syncClock();clockCore.Tick(I_msTimeF());}
-void GetShaderVectors(float* v,float* e) {auto s=clockCore.Read(I_msTimeF());v[0]=float(s.phase);v[1]=float(s.barBeat);v[2]=float(s.bar);v[3]=float(s.tempo);e[0]=float(s.bpb);e[1]=s.running;e[2]=s.external;e[3]=0;}
+void Tick() {
+#ifdef NR_OSC_TEST_PROBE
+    double start=I_msTimeF();++profileTicks;
+#endif
+    syncClock();clockCore.Tick(I_msTimeF());
+#ifdef NR_OSC_TEST_PROBE
+    profileMs+=I_msTimeF()-start;
+#endif
+}
+#ifdef NR_OSC_TEST_PROBE
+void TraceViewpoint(const float* v,const float* e) {
+    if(!nr_test_traceclock)return;
+    static int lastTic=-1;
+    // Multiple rendered frames can share a tic; bits identify the exact snapshot.
+    lastTic=gametic;
+    uint32_t bits[8];std::memcpy(bits,v,16);std::memcpy(bits+4,e,16);
+    Printf("NR_CLOCK_CPU tic=%d bits=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x\n",lastTic,
+        bits[0],bits[1],bits[2],bits[3],bits[4],bits[5],bits[6],bits[7]);
+}
+#endif
 }
 #define NR_FLOAT_GETTER(name,field) \
-DEFINE_ACTION_FUNCTION_NATIVE0(_NRClock,name,nullptr) { PARAM_PROLOGUE;syncClock();auto s=clockCore.Read(I_msTimeF());ACTION_RETURN_FLOAT(s.field); }
+DEFINE_ACTION_FUNCTION_NATIVE0(_NRClock,name,nullptr) { PARAM_PROLOGUE;const auto& s=cachedClock;ACTION_RETURN_FLOAT(s.field); }
 #define NR_INT_GETTER(name,field) \
-DEFINE_ACTION_FUNCTION_NATIVE0(_NRClock,name,nullptr) { PARAM_PROLOGUE;syncClock();auto s=clockCore.Read(I_msTimeF());ACTION_RETURN_INT(s.field); }
+DEFINE_ACTION_FUNCTION_NATIVE0(_NRClock,name,nullptr) { PARAM_PROLOGUE;const auto& s=cachedClock;ACTION_RETURN_INT(s.field); }
 NR_FLOAT_GETTER(GetBeat,beat)
 NR_FLOAT_GETTER(GetPhase,phase)
 NR_FLOAT_GETTER(GetBarBeat,barBeat)
@@ -346,4 +388,14 @@ NR_INT_GETTER(IsExternal,external)
 DEFINE_ACTION_FUNCTION_NATIVE0(_NR_OSC,SendEvent,nullptr) {
     PARAM_PROLOGUE;PARAM_STRING(name);PARAM_INT(a);PARAM_INT(b);PARAM_INT(c);
     NR_OSC_SendEvent(name.GetChars(),a,b,c);return 0;
+}
+
+void NR_OSC_Frame() {
+    NRClock::Tick();
+    NR_OSC_Poll();
+    if(!NR_OSC_Enabled)return;
+    cachedClock=clockCore.Read(I_msTimeF());
+    const auto& s=cachedClock;
+    NRClock::ShaderSnapshot={{float(s.phase),float(s.barBeat),float(s.bar),float(s.tempo)},
+        {float(s.bpb),float(s.running),float(s.external),0}};
 }

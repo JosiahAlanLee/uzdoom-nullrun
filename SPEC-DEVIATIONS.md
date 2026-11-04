@@ -49,3 +49,20 @@ No v1 source was copied.
     as total kernel queue occupancy. Aggregate socket memory is not exported by
     this protocol; bounded drains, drop counters and process RSS are independent
     evidence. A future protocol revision can name/export aggregate queue memory.
+
+## Round 2 — authoritative off-path and frame-coherence changes
+
+13. **§1, §8.3, §9.3 (round-2 instruction supersedes v2):** port 0 now disables
+    the clock as well as UDP. A cached bool gates the frame service; disabled
+    frames do no OSC clock tick, cvar synchronization, socket work or allocation.
+    Actor/player hooks use inline cached-bool gates before constructing anything.
+    The viewpoint copies a zero snapshot, rather than evaluating a clock. Map
+    session bookkeeping remains a rare map-transition operation (item 7), not
+    frame work. Disabling explicitly clears the clock/snapshot; re-enabling starts
+    a fresh internal clock until an external anchor is supplied. Off getters and
+    both uniforms return zeros, including running=false and beatsPerBar=0.
+14. **§8.6, §9.3:** while enabled, publish one coherent snapshot after the frame
+    poll. ZScript getters and every scene viewpoint consume that same snapshot.
+    They do not sample wall time independently during one frame. This both removes
+    repeated render-loop fmod/floor/time work and permits bit-exact CPU/GPU
+    comparison at the same simulation tic. 2D viewpoint values remain zero.

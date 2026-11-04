@@ -101,7 +101,13 @@ void HWViewpointBuffer::Set2D(FRenderState &di, int width, int height, int pll)
 
 int HWViewpointBuffer::SetViewpoint(FRenderState &di, HWViewpointUniforms *vp)
 {
-	NRClock::GetShaderVectors(&vp->mNrClock.X, &vp->mNrClockExt.X);
+	// No clock evaluation, cvar lookup, or enabled branch in rendering.
+    static_assert(sizeof(NRClock::ShaderData) == 32);
+    memcpy(&vp->mNrClock, NRClock::ShaderSnapshot.clock, 16);
+    memcpy(&vp->mNrClockExt, NRClock::ShaderSnapshot.ext, 16);
+#ifdef NR_OSC_TEST_PROBE
+    NRClock::TraceViewpoint(&vp->mNrClock.X, &vp->mNrClockExt.X);
+#endif
 	CheckSize();
 	mBuffer->Map();
 	memcpy(((char*)mBuffer->Memory()) + mUploadIndex * mBlockAlign, vp, sizeof(*vp));
