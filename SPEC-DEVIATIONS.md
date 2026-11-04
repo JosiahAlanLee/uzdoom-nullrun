@@ -42,3 +42,10 @@ No v1 source was copied.
     replacing the example T7 fixed port 17777. The parser unit test additionally
     exercises all 25 oversize corpus packets directly; live tests independently
     exercise UDP truncation detection. No engine uses a fixed test port.
+12. **§5.3 kernel instrumentation semantics:** the specified FIONREAD query on
+    Linux UDP returns the next datagram's payload size, not aggregate queue bytes.
+    `peakKernel` follows that specified query and is therefore a high-water mark
+    of the head datagram size observed at poll start. It must not be presented
+    as total kernel queue occupancy. Aggregate socket memory is not exported by
+    this protocol; bounded drains, drop counters and process RSS are independent
+    evidence. A future protocol revision can name/export aggregate queue memory.

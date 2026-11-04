@@ -82,3 +82,7 @@ Recommended Gorgon session order: `hello` → (optional `beatsperbar`, `tempo`)
 → `beat`/`seek` to establish the run → `transport start` → `beat`/`phase`
 anchors every beat or two (keepalive cadence < 2 s) → `transport stop` when
 pausing (repeat it as keepalive if the pause is long) → `unsubscribe` at exit.
+
+On Linux UDP, `peakKernel` uses the spec's FIONREAD query, which observes the
+next datagram size rather than aggregate queued payload bytes. Interpret it as
+head-datagram high-water, not a total queue-memory measurement.
