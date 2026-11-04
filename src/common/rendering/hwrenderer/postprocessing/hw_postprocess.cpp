@@ -907,6 +907,7 @@ CVAR(Bool, gl_custompost, true, 0)
 bool PPCustomShaders::NeedsDepth() const
 {
 	// Vulkan needs separate clip-coordinate validation before exposing this API.
+	if (hw_postprocess.water.Enabled()) return true;
 	if (gl_custompost && !screen->IsVulkan())
 	{
 		for (const auto &shader : PostProcessShaders)
@@ -1373,9 +1374,55 @@ void PPCustomShaderInstance::AddUniformField(size_t &offset, const FString &name
 }
 
 
+// Opt in: no volume collection, depth copy or shader draw while disabled.
+CVAR(Bool, gl_water, false, CVAR_ARCHIVE)
+CVAR(Float, gl_water_density, 0.012f, CVAR_ARCHIVE)
+
+bool PPWater::Enabled() const
+{
+ return gl_water && !screen->IsVulkan();
+}
+
+void PPWater::SetVolumes(const std::vector<float> &data, int count, const FVector4 &camera)
+{
+ Uniforms.VolumeCount = count;
+ Uniforms.Camera = camera;
+ if (data != VolumeData)
+ {
+  VolumeData = data;
+  if (!data.empty())
+  {
+   std::shared_ptr<void> pixels(new float[data.size()], [](void *p) { delete[] static_cast<float*>(p); });
+   memcpy(pixels.get(), data.data(), data.size() * sizeof(float));
+   Volumes = { 4, int(data.size() / 4), PixelFormat::R32f, pixels };
+  }
+ }
+}
+
+void PPWater::Render(PPRenderState *state)
+{
+ if (!Enabled() || !Uniforms.VolumeCount) return;
+ hw_postprocess.customShaders.DepthInverseViewProjection.copy(Uniforms.InverseViewProjection);
+ Uniforms.Density = clamp(float(gl_water_density), 0.0f, 0.1f);
+ auto scale = screen->SceneScale();
+ auto offset = screen->SceneOffset();
+ Uniforms.DepthViewport = FVector4(scale.X, scale.Y, offset.X, offset.Y);
+ state->Clear();
+ state->Shader = &Shader;
+ state->Uniforms.Set(Uniforms);
+ state->Viewport = screen->mScreenViewport;
+ state->SetInputCurrent(0);
+ state->SetInputTexture(1, &hw_postprocess.customShaders.DepthTexture);
+ state->SetInputTexture(2, &Volumes);
+ state->SetOutputNext();
+ state->SetNoBlend();
+ state->Draw();
+}
+
 void Postprocess::Pass1(PPRenderState* state, int fixedcm, int sceneWidth, int sceneHeight)
 {
 	customShaders.ResolveDepth(state);
+	water.Render(state);
 	exposure.Render(state, sceneWidth, sceneHeight);
 	customShaders.Run(state, "beforebloom");
 	bloom.RenderBloom(state, sceneWidth, sceneHeight, fixedcm);

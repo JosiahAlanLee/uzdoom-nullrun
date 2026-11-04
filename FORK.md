@@ -95,6 +95,17 @@ The r3 stack shares `shaders/glsl/modelskinning.glsl` between the visible model
 and #28's depth atlas. The depth renderer uploads the same DQS cvar directly;
 both passes use identical weights, bone matrices, quaternion normalization and
 scale/shear fallback. Single-influence vertices retain the equivalent, cheaper
-matrix transform. Water c12bb51 is intentionally not part of this fog-based
-stack. The earlier untracked fixture folders are preserved; r3 fixtures live
-in tests/model-dqs-r3.
+matrix transform. The combined stack adds opt-in water c12bb51 after OSC r2;
+water stays disabled by default. The earlier untracked fixture folders are
+preserved outside the checkout; r3 fixtures live in tests/model-dqs-r3.
+
+## #25: liquid depth and underwater absorption (OpenGL, opt in)
+
+`gl_water` defaults off. Swimmable 3D floors, underwater height-transfer sectors
+and underwater sectors supply convex liquid prisms. A scene-depth postpass
+integrates their optical lengths, applies wavelength-dependent extinction and
+black-green inscattering, and adds a continuous analytic normal/Fresnel sheen
+at exposed top surfaces. Shallow geometry remains readable; deep water loses
+the bottom. Disabled skips collection and the pass; Vulkan/software use native
+water. Read-only `gl_water_immersion` supplies an interpolated-eye scalar for the
+Pd director. Details, bounds and fixture: `tests/water/README.md`.
