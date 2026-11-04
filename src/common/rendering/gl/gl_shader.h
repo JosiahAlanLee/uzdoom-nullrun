@@ -233,6 +233,7 @@ class FShader
 	int mModelShadowEnabled = -1;
 	int mModelShadowPositions = -1;
 	int mModelShadowRows = -1;
+	int mModelShadowWeights = -1;
 	int mModelShadowLastEnabled = 0;
 	unsigned int mModelShadowVersion = ~0u;
 

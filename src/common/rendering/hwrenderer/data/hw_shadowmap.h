@@ -113,6 +113,10 @@ public:
 	float FogPositions[4][4] = {};
 	float FogColors[4][4] = {};
 	float FogDistances[4] = {};
+	const void *FogSources[4] = {};
+	float FogWeights[4] = {};
+	double FogLastTime = -1;
+	const void *FogLevel = nullptr;
 	void ClearFogLights()
 	{
 		for (int i = 0; i < 4; ++i)

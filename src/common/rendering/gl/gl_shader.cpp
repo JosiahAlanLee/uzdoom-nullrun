@@ -492,7 +492,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	fp_comb << "$placeholder$\n" << defines << i_data.GetChars();
 	if (mHasModelShadows)
 	{
-		fp_comb << "uniform int ModelShadowEnabled;\nuniform sampler2D ModelShadowAtlas;\nuniform vec4 ModelShadowPositions[4];\nuniform vec4 ModelShadowRows;\n";
+		fp_comb << "uniform int ModelShadowEnabled;\nuniform sampler2D ModelShadowAtlas;\nuniform vec4 ModelShadowPositions[4];\nuniform vec4 ModelShadowRows;\nuniform vec4 ModelShadowWeights;\n";
 		fp_comb << GetStringFromLump(fileSystem.CheckNumForFullName("shaders/glsl/modelshadow_sample.glsl"));
 	}
 
@@ -508,7 +508,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
     if(ModelShadowEnabled==0) return 1.0;
     float row=abs(lightcolorA)-1.0;
     for(int i=0;i<4;++i) if(ModelShadowPositions[i].w>0.0 && abs(ModelShadowRows[i]-row)<.1)
-        return sampleModelShadow(ModelShadowAtlas,pixelpos.xyz-lightpos.xyz,i);
+        return mix(1.0, sampleModelShadow(ModelShadowAtlas,pixelpos.xyz-lightpos.xyz,i), ModelShadowWeights[i]);
     return 1.0;
 }
 
@@ -809,6 +809,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	mModelShadowEnabled = glGetUniformLocation(hShader, "ModelShadowEnabled");
 	mModelShadowPositions = glGetUniformLocation(hShader, "ModelShadowPositions");
 	mModelShadowRows = glGetUniformLocation(hShader, "ModelShadowRows");
+	mModelShadowWeights = glGetUniformLocation(hShader, "ModelShadowWeights");
 
 	int lightmapindex = glGetUniformLocation(hShader, "LightMap");
 	if (lightmapindex != -1) glUniform1i(lightmapindex, 17);
@@ -859,6 +860,7 @@ bool FShader::Bind()
 		float rows[4];
 		for (int i = 0; i < 4; ++i) rows[i] = screen->mShadowMap.FogColors[i][3];
 		glUniform4fv(mModelShadowRows, 1, rows);
+		glUniform4fv(mModelShadowWeights, 1, screen->mShadowMap.FogWeights);
 		GLint active;
 		glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
 		GLRenderer->mModelShadowMap->BindTexture(18);

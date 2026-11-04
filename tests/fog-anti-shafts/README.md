@@ -1,53 +1,81 @@
-# Practical-light fog and anti-shafts (OpenGL trial)
+# Practical-light fog, round 2 (OpenGL)
 
-FogLayer shaders now receive four nearest eligible live practical point lights
-and the existing polar shadow texture. `FogLightPosition0` through `3` are Doom
-XYZ plus radius; `FogLightColor0` through `3` are RGB scaled by light definition
-intensity, plus the exact shadowmap row. A zero radius marks an unused slot.
-`FogShadowMap` stores squared XY hit distance, with four square-face projections
-and 1024 light rows, as in surface lighting. Wall segments and enabled actor
-columns therefore occlude in-scattering using the same source as surfaces.
+The fog branch is rebased onto the working IQM model-shadow branch `94b325d`.
+This overlay targets the existing loop-v4-2 scene. It replaces dense native
+sector fog in rooms 2–3 with a continuous depth-integrated medium and moves the
+practical lamps behind the Occluder lanes. Stock omits this fork-only package
+and retains plain native fog.
 
-Carried/owned, spot, subtractive, and map/other-restricted lights are excluded.
-The actor-shadow cvar still controls actor casters. Disabled/unavailable maps
-supply zero-radius lights and ambient fog remains. Portal groups and mirrors are
-not supported. Actor shadows are infinite vertical collision-radius columns,
-not a skeletal silhouette or height-aware shadow map.
+## Stable light selection
 
-The fixture uses 16 static interleaved samples in each light's view-ray/sphere
-interval, three polar shadow taps, and a smooth 1–7 unit shadow boundary. There
-is no time/frame noise phase. Three-point quadrature integrates static world
-banks plus a small camera-relative near mist. Density is masked to the showcase
-rooms in world space, so doorway views retain haze before the player enters. A separate contrast-extinction
-knee preserves near combat while obscuring distant bodies. These are perceptual
-fog controls, not a multiple-scattering solver.
+An enabled FogLayer may declare a `vec3 FogLightAnchor` uniform. It selects
+practicals around an authored room anchor instead of the camera. The controller
+holds the anchor within each room and blends it across 192–224-unit transition
+zones, beginning before the next doorway to preselect its practical lamp.
+Selected sources receive a 0.72 squared-distance priority (hysteresis). Four
+persistent slots fade out/in over 0.65 seconds each; a slot is reassigned only at
+zero weight. Source intensity fades, never the source position or atlas row.
+All live positions, radii and exact polar rows refresh together every frame.
+Sources that disappear entirely cannot retain a valid atlas row and are removed.
 
-`FogNoHistory` is an opt-in GLDEFS keyword requiring `FogLayer`. It composites
-the current raw fog through the existing bilateral upsampler and skips the
-screen-space EMA/limiter; the default FogLayer history behavior is unchanged.
-It is appropriate here because samples and density do not change over time at
-a stationary view. It does **not** bound changes caused by camera/light/actor
-motion, startup, scene color, or enabling the effect. Native video must be
-audited separately. The two history textures are currently allocated even when
-unused. Half-resolution reconstruction and changing nearest-light membership
-remain potential sources of motion artifacts.
+`FogLightPosition0..3` contain Doom XYZ and radius; `FogLightColor0..3` contain
+weighted RGB and the exact polar row. The same stable slots feed the optional
+IQM depth atlas. `FogModelVisibility` samples that atlas when enabled, while
+`FogShadowMap` supplies wall/column visibility. Owned, spot, subtractive,
+restricted and minimum-radius placeholder lights are excluded. Shaders without
+an anchor retain the previous nearest-camera selection. A single anchor-owning
+medium is supported; independent simultaneous anchored media share this pool.
+`gl_fog_trace` is off by default and logs slot identity/row/weight without HUD
+notifications. Identity pointers are compared to live candidates, never retained
+for dereferencing; map/time resets discard the state.
 
-The isolated trial, package sources, build logs, captures and review outputs
-are under `/home/echevarian/dev/shared/codex/fog-shafts-trial-20261103/`.
-Stock's launcher and load-order exclude the new package, retaining loop-v4-2's
-plain sector fog. Fork appends `anti-shafts.pk3`. The approach fixture is separate
-from ordinary play: it moves an Occluder slowly along a fixed lane in room 2,
-with a practical lamp behind it and other lamps dimmed, to expose shadow lead.
-It is not evidence of the lead time during full-speed unscripted combat.
+## Fog integration
 
-Run `python3 tests/fog-anti-shafts/verify.py` for polar mapping/extinction checks
-and `python3 tests/fog-anti-shafts/local_safety.py --selftest` for localized pulse
-controls. `local_safety.py VIDEO REPORT.json` checks whole-frame and 8x6 tile
-luminance, saturated red, and opposing transitions in sliding one-second
-windows on every decoded frame, with no exclusions. Audio must be present.
-The threshold is conservative: any tile step >=0.10 or more than four opposing
->=0.02 transitions per second fails. This supplements, not replaces, the
-existing video_safety tool and is not photosensitivity certification. Sampling
-20fps cannot establish the absence of higher-frequency events above Nyquist.
-Python and ffmpeg processing must run with 8 GiB caps; capture code lifts the
-inherited limit only for the native engine's graphics-driver address space.
+The shader reconstructs the current eye from the inverse projection/view
+matrix and near distance. It no longer relies on a camera uniform supplied in
+RenderOverlay after the fog pass. Overlapping Gaussian-like banks have no hard
+sector/doorway boundary. Density falls exponentially from the floor, with a soft
+top from 92–180 units, and a small near-eye mist term. Three smooth spatial noise
+scales advect below 0.1 Hz in game time. There is no changing random sample phase.
+
+One view ray uses fixed eight-unit strata, up to 768 units. The last partial
+interval grows continuously with real depth; varying depth never redistributes
+all samples or switches an integer quality level. Integrated optical density
+controls bounded extinction and source integration. A smooth quadratic optical
+term models contrast loss in dense fog, with nearby geometry remaining clearer.
+Ambient cool mist, forward-scattered warm/cool point-light halos and shadowed
+in-scattering are integrated together. Interpolated polar PCF windows and a smooth hit-distance boundary soften
+the anti-shafts. The model helper uses continuous 4x4 tent PCF, remapping taps
+across cube faces, for finite-height IQM shadows without texel-snapped kernels.
+A 12-unit finite-emitter phase core removes the directional singularity at a
+point lamp origin. Surface model-shadow visibility receives the same slot fade
+as the fog, so the shared atlas cannot pop a surface shadow at reassignment.
+
+`FogNoHistory` avoids camera-space EMA ghosts. The default FogLayer temporal
+path is unchanged for other shaders. No claim is made that arbitrary camera
+motion, visibility disocclusion, light deletion or effect toggles are temporally
+bounded. Half-resolution bilateral upsampling is retained. Vulkan/GLES/software,
+transformed portals and orthographic reconstruction remain unsupported.
+`FogDiagnostic=1` exposes inscattered RGB with opacity one for diagnosis only;
+ordinary gameplay uses zero.
+
+## Rebuild and verification
+
+`make_fixture.py OUTPUT.pk3` packages the controller, shader and GLDEFS. Run
+`verify.py` with NumPy and an 8 GiB cap for polar mapping, analytic nonuniform
+integration, partial-step continuity, bounded extinction/energy conservation,
+and inverse-projection eye tests. `local_safety.py` remains a conservative tile
+instrument; calibrated video-safety-v2.1 distinguishes transported edges from
+qualifying flashes. Tile steps are still reported, not discarded as evidence.
+
+Trial, fixed-path recordings, per-frame candidate lists, before/after stills,
+light-slot traces and review pack are under
+`/home/echevarian/dev/shared/codex/fog-round2-20261103/`. See its verification
+report for measured results and incomplete checks. The new real-speed fixture
+uses the unchanged Occluder AI (`MoveTo(..., 3.186)`), not the former diagnostic's
+0.65-units/tic position animation.
+
+The fork overlay stages the room-3 Occluder at (1228,-140), rather than
+(1060,-140): the original position was already inside its 88-unit attack band
+when the entry trigger woke it. AI timing and the 3.186-unit/tic movement are
+unchanged. Stock placement remains original.

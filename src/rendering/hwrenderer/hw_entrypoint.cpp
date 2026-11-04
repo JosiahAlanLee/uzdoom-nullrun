@@ -48,6 +48,8 @@
 #include "hwrenderer/scene/hw_portal.h"
 #include "hw_vrmodes.h"
 #include "hwrenderer/postprocessing/hw_postprocess.h"
+#include "hwrenderer/postprocessing/hw_postprocessshader.h"
+#include <vector>
 
 EXTERN_CVAR(Bool, cl_capfps)
 EXTERN_CVAR(Bool, gl_light_shadowmap_models)
@@ -174,12 +176,35 @@ static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActo
 }
 
 
+CVAR(Bool, gl_fog_trace, false, 0)
+
 void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 {
 	IShadowMap* sm = &screen->mShadowMap;
 	sm->ModelCasters.Clear();
 	sm->ModelDepthReady = false;
 	int lightindex = 0;
+	struct FogCandidate { const void *source; float position[4], color[4], score; };
+	std::vector<FogCandidate> fogCandidates;
+	DVector3 anchor = camera ? camera->Pos() : DVector3(0, 0, 0);
+	bool stable = false;
+	for (const auto &shader : PostProcessShaders) if (shader.FogLayer && shader.Enabled)
+	{
+		auto value = shader.Uniforms.CheckKey("FogLightAnchor");
+		if (value && value->Type == PostProcessUniformType::Vec3)
+		{
+			anchor = DVector3(value->Values[0], value->Values[1], value->Values[2]);
+			stable = true; break;
+		}
+	}
+	double fogTime = (Level->maptime + ticFrac) / 35.0;
+	if (sm->FogLevel != Level || fogTime < sm->FogLastTime)
+	{
+		for (int j=0;j<4;++j) { sm->FogSources[j]=nullptr; sm->FogWeights[j]=0; }
+		sm->FogLastTime = -1; sm->FogLevel = Level;
+	}
+	double dt = sm->FogLastTime < 0 ? 1.0/60.0 : std::max(0.0, std::min(.05, fogTime-sm->FogLastTime));
+	sm->FogLastTime = fogTime;
 	sm->ClearFogLights();
 
 	// Todo: this should go through the blockmap in a spiral pattern around the player so that closer lights are preferred.
@@ -199,24 +224,14 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 			if (camera && light->GetRadius() > 2.f && !light->IsSpot() && !light->IsSubtractive() &&
 				!light->DontLightMap() && !light->DontLightOthers() && !light->owned)
 			{
-				float distance = (light->Pos - camera->Pos()).LengthSquared();
-				for (int slot = 0; slot < 4; ++slot) if (distance < sm->FogDistances[slot])
-				{
-					for (int k = 3; k > slot; --k)
-					{
-						sm->FogDistances[k] = sm->FogDistances[k-1];
-						for (int j = 0; j < 4; ++j) {
-							sm->FogPositions[k][j] = sm->FogPositions[k-1][j];
-							sm->FogColors[k][j] = sm->FogColors[k-1][j];
-						}
-					}
-					sm->FogDistances[slot] = distance;
-					float position[4] = {float(light->X()), float(light->Y()), float(light->Z()), light->GetRadius()};
-					float intensity = float(light->GetLightDefIntensity()) / 255.f;
-					float color[4] = {light->GetRed()*intensity, light->GetGreen()*intensity, light->GetBlue()*intensity, float(lightindex)};
-					for (int j = 0; j < 4; ++j) { sm->FogPositions[slot][j] = position[j]; sm->FogColors[slot][j] = color[j]; }
-					break;
-				}
+				FogCandidate c = {};
+				c.source = light;
+				c.position[0] = float(light->X()); c.position[1] = float(light->Y()); c.position[2] = float(light->Z()); c.position[3] = light->GetRadius();
+				float intensity = float(light->GetLightDefIntensity()) / 255.f;
+				c.color[0] = light->GetRed()*intensity; c.color[1] = light->GetGreen()*intensity; c.color[2] = light->GetBlue()*intensity; c.color[3] = float(lightindex);
+				c.score = (light->Pos - anchor).LengthSquared();
+				for (int j = 0; j < 4; ++j) if (stable && sm->FogSources[j] == light) c.score *= .72f;
+				fogCandidates.push_back(c);
 			}
 			lightindex++;
 		}
@@ -226,6 +241,36 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 		}
 
 	}
+
+	std::stable_sort(fogCandidates.begin(), fogCandidates.end(), [](const FogCandidate &a, const FogCandidate &b) { return a.score < b.score; });
+	if (!stable)
+	{
+		for (int j=0;j<4;++j) { sm->FogSources[j]=nullptr; sm->FogWeights[j]=1; }
+		for (int j=0;j<4 && j<int(fogCandidates.size());++j) sm->FogSources[j]=fogCandidates[j].source;
+	}
+	for (int slot=0;slot<4;++slot)
+	{
+		bool desired=false, exists=false;
+		for (int j=0;j<int(fogCandidates.size());++j) if (fogCandidates[j].source==sm->FogSources[slot]) { exists=true; desired=j<4; break; }
+		if (!exists) { sm->FogSources[slot]=nullptr; sm->FogWeights[slot]=0; }
+		if (stable) sm->FogWeights[slot]=float(std::clamp(double(sm->FogWeights[slot])+(desired ? dt : -dt)/.65,0.0,1.0));
+		if (sm->FogWeights[slot]<=0)
+		{
+			sm->FogSources[slot]=nullptr;
+			for (int j=0;j<std::min(4,int(fogCandidates.size()));++j)
+			{
+				bool used=false;for (int k=0;k<4;++k) if (sm->FogSources[k]==fogCandidates[j].source) used=true;
+				if (!used) { sm->FogSources[slot]=fogCandidates[j].source; break; }
+			}
+		}
+		for (const auto &c : fogCandidates) if (c.source==sm->FogSources[slot])
+		{
+			for (int j=0;j<4;++j) { sm->FogPositions[slot][j]=c.position[j]; sm->FogColors[slot][j]=c.color[j]*(j<3 ? sm->FogWeights[slot] : 1.f); }
+			break;
+		}
+	}
+	if (gl_fog_trace) for(int j=0;j<4;++j)
+		Printf(PRINT_NONOTIFY, "FOGSLOT clock=%d slot=%d x=%.3f y=%.3f row=%.0f weight=%.5f stable=%d\n",Level->maptime,j,sm->FogPositions[j][0],sm->FogPositions[j][1],sm->FogColors[j][3],sm->FogWeights[j],int(stable));
 
 	for (; lightindex < 1024; lightindex++)
 	{
