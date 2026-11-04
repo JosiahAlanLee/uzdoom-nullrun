@@ -29,6 +29,7 @@ class DQReview:EventHandler {
   Name clip=Stage==1?'ATTACK_TORSION_RATCHET':Stage==2?'ATTACK_PILEDRIVER':Stage==3?'COIL':'STRIKE';
   int frame=Stage==1?26:Stage==2?30:Stage==3?11:7;
   int last=Stage==1?49:Stage==2?56:Stage==3?11:13;
+  if(Stage==5)frame=6;
   if(Moving){int t=(level.time-Change)%(last*2);frame=t<=last?t:last*2-t;}
   target.SetAnimation(clip,framerate:0,startFrame:frame,loopFrame:frame,endFrame:frame,interpolateTics:0,flags:SAF_INSTANT);
   if(Stage<=2){Cam.SetOrigin((74,-74,26),false);Cam.Angle=135;}

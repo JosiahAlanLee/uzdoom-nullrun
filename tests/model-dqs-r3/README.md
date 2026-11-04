@@ -53,3 +53,11 @@ DQ_RENDER_READY once to keep startup/precache screens out of parity samples.
 The packaged trial's load-order.json is an object with fork and stock arrays;
 the respective launchers read these exact arrays. Default map is MAP46;
 NR_DQS_MAP=49 selects the packaged lab with the same asset stack.
+
+The pose audit identifies COIL frame 11 as the Occluder's largest hip rotation
+collapse, and STRIKE frame 6 as its largest shoulder collapse. Stage 5 is the
+additional exact STRIKE-6 still (`netevent dq_stage 5 0`). Stage 4 remains
+STRIKE-7, within one frame of that peak. Armature v3-4 has 100,457 vertices and
+no multi-influence vertices; DQS alone produces identical images on its rigid
+plates. Occluder has 16,567 vertices, 13,568 with multiple influences. Expect
+subtle hip-volume changes rather than a repair to rigid Armature joints.
