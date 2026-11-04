@@ -28,7 +28,7 @@ vec3 lightContribution(int i, vec3 normal)
 
 	vec3 lightdir = normalize(lightpos.xyz - pixelpos.xyz);
 	float dotprod = dot(normal, lightdir);
-	if (dotprod < -0.0001) return vec3(0.0);	// light hits from the backside. This can happen with full sector light lists and must be rejected for all cases. Note that this can cause precision issues.
+	if ((uModelFeatures & 2) == 0 && dotprod < -0.0001) return vec3(0.0);	// light hits from the backside. This can happen with full sector light lists and must be rejected for all cases. Note that this can cause precision issues.
 
 	float attenuation = clamp((lightpos.w - lightdistance) / lightpos.w, 0.0, 1.0);
 
@@ -37,7 +37,9 @@ vec3 lightContribution(int i, vec3 normal)
 
 	if (lightcolor.a < 0.0) // Sign bit is the attenuated light flag
 	{
-		attenuation *= clamp(dotprod, 0.0, 1.0);
+		float diffuse = clamp(dotprod, 0.0, 1.0);
+		if ((uModelFeatures & 2) != 0) diffuse = pow(clamp(dotprod*0.5+0.5,0.0,1.0),2.0);
+		attenuation *= diffuse;
 	}
 
 	if (attenuation > 0.0) // Skip shadow map test if possible

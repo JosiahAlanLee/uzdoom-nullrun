@@ -367,6 +367,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 
 		// bone animation
 		uniform int uBoneIndexBase;
+		uniform int uModelFeatures;
 
 		// Blinn glossiness and specular level
 		uniform vec2 uSpecularMaterial;
@@ -499,7 +500,9 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	vp_comb << "#line 1\n";
 	fp_comb << "#line 1\n";
 
-	vp_comb << RemoveLayoutLocationDecl(GetStringFromLump(vp_lump), "out").GetChars() << "\n";
+	FString vertexCode = GetStringFromLump(vp_lump);
+	vertexCode.Substitute("#include \"shaders/glsl/modelskinning.glsl\"", GetStringFromLump(fileSystem.GetNumForFullName("shaders/glsl/modelskinning.glsl")));
+	vp_comb << RemoveLayoutLocationDecl(vertexCode, "out").GetChars() << "\n";
 	FString fragment = GetStringFromLump(fp_lump);
 	if (mHasModelShadows)
 	{
@@ -750,6 +753,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	muClipSplit.Init(hShader, "uClipSplit");
 	muLightIndex.Init(hShader, "uLightIndex");
 	muBoneIndexBase.Init(hShader, "uBoneIndexBase");
+	muModelFeatures.Init(hShader, "uModelFeatures");
 	muFogColor.Init(hShader, "uFogColor");
 	muDynLightColor.Init(hShader, "uDynLightColor");
 	muObjectColor.Init(hShader, "uObjectColor");

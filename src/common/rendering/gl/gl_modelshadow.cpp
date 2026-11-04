@@ -15,11 +15,13 @@
 #include "c_cvars.h"
 #include "c_dispatch.h"
 #include "printf.h"
+#include "filesystem.h"
 #include "d_net.h"
 #include <algorithm>
 
 // Off by default. Unsupported meshes and lights retain circle fallback.
 CVAR(Bool, gl_light_shadowmap_models, false, CVAR_ARCHIVE)
+EXTERN_CVAR(Bool, gl_model_dqs)
 CVAR(Bool, gl_light_shadowmap_models_debug, false, 0)
 // Diagnostic ablation: preserve room shadows while isolating the player source.
 CVAR(Bool, gl_playerlamp_modelshadow, true, 0)
@@ -85,7 +87,9 @@ void FGLModelShadowMap::Initialize()
 	Shader = std::make_unique<FShaderProgram>();
 	FString boneDefines;
 	if (!screen->mBones->GetBufferType()) boneDefines.Format("#define NUM_UBO_BONES %u\n", screen->mBones->GetBlockSize());
-	Shader->Compile(FShaderProgram::Vertex, "shaders/glsl/modelshadow.vp", boneDefines.GetChars(), 430);
+	FString vertexCode = GetStringFromLump(fileSystem.GetNumForFullName("shaders/glsl/modelshadow.vp"));
+	vertexCode.Substitute("#include \"shaders/glsl/modelskinning.glsl\"", GetStringFromLump(fileSystem.GetNumForFullName("shaders/glsl/modelskinning.glsl")));
+	Shader->Compile(FShaderProgram::Vertex, "shaders/glsl/modelshadow.vp", vertexCode, boneDefines.GetChars(), 430);
 	Shader->Compile(FShaderProgram::Fragment, "shaders/glsl/modelshadow.fp", "", 430);
 	Shader->Link("IQM model shadow depth");
 	glGenVertexArrays(1, &VAO);
@@ -218,6 +222,7 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 	Shader->Bind();
 	static_cast<GLDataBuffer *>(screen->mBones->GetBuffer())->BindBase();
 	auto uniform = [this](const char *name) { return glGetUniformLocation(Shader->Handle(), name); };
+	glUniform1i(uniform("ModelDQS"), gl_model_dqs ? 1 : 0);
 	int calls = 0;
 	for (int l = 0; l < 5; ++l)
 	{

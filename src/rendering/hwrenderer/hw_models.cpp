@@ -64,6 +64,8 @@ bool ShouldDrawModelContactShadow(AActor *actor)
 	if (!(actor->flags3 & MF3_ISMONSTER) && !actor->player && !(actor->renderflags & RF_CASTSPRITESHADOW)) return false;
 	return FindModelFrame(actor, actor->sprite, actor->frame, !!(actor->flags & MF_DROPPED)) != nullptr;
 }
+CVAR(Bool, gl_model_dqs, false, CVAR_ARCHIVE)
+CVAR(Bool, gl_model_readability, false, CVAR_ARCHIVE)
 
 VSMatrix FHWModelRenderer::GetViewToWorldMatrix()
 {
@@ -151,12 +153,10 @@ void FHWModelRenderer::DrawElements(int numIndices, size_t offset)
 	state.DrawIndexed(DT_Triangles, int(offset / sizeof(unsigned int)), numIndices);
 }
 
-//===========================================================================
+//====================================================================//
 //
 //
-//
-//===========================================================================
-
+//====================================================================
 void FHWModelRenderer::SetupFrame(FModel *model, unsigned int frame1, unsigned int frame2, unsigned int size, int boneStartIndex)
 {
 	auto mdbuff = static_cast<FModelVertexBuffer*>(model->GetVertexBuffer(GetType()));

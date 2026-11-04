@@ -80,3 +80,21 @@ Opaque IQM only; alpha-cutout skins, portals, unlinked actors and minimum-spec
 GPUs need follow-up. `tests/model-shadows/README.md` documents reproduction,
 limits and the isolated workstation trial. Visual, parity, performance and
 video-safety acceptance must be established from that trial's evidence.
+
+## ENGINE 35 / 36: optional IQM DQS and model readability
+
+OpenGL adds default-off `gl_model_dqs` (rigid dual-quaternion blending with
+per-vertex LBS fallback for scale/shear) and `gl_model_readability` (squared
+half-Lambert diffuse plus a bounded, fogged grazing rim). Original PBR/Blinn
+specular lobes and gloss/roughness textures are retained. Other backends keep
+stock rendering. No SSBO binding or asset-format changes. Disabled branches
+retain the original skinning and lighting arithmetic; runtime pixel parity
+must still be measured. See `tests/model-dqs-r3/README.md` for fixtures and limits.
+
+The r3 stack shares `shaders/glsl/modelskinning.glsl` between the visible model
+and #28's depth atlas. The depth renderer uploads the same DQS cvar directly;
+both passes use identical weights, bone matrices, quaternion normalization and
+scale/shear fallback. Single-influence vertices retain the equivalent, cheaper
+matrix transform. Water c12bb51 is intentionally not part of this fog-based
+stack. The earlier untracked fixture folders are preserved; r3 fixtures live
+in tests/model-dqs-r3.
