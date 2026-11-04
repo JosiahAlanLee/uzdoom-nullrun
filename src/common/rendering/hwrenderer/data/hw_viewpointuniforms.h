@@ -36,6 +36,7 @@ struct HWViewpointUniforms
 	VSMatrix mNormalViewMatrix;
 	FVector4 mCameraPos;
 	FVector4 mClipLine;
+	FVector4 uNrClock; // [NR] beat clock: (phase within beat, beat in bar, bar, tempo)
 
 	float mGlobVis = 1.f;
 	int mPalLightLevels = 0;

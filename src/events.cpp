@@ -33,6 +33,7 @@
 #include "g_game.h"
 #include "info.h"
 #include "utf8.h"
+#include "nr_osc.h"
 
 EventManager staticEventManager;
 
@@ -666,6 +667,10 @@ void EventManager::WorldLoaded()
 		if (!handler->IsStatic() && savegamerestore) continue; // don't execute WorldLoaded for handlers loaded from the savegame.
 		handler->WorldLoaded();
 	}
+	// [NR] Outbound OSC: map load. Emitted from the level event manager
+	// only (the static manager is invoked through it as well).
+	if (this != &staticEventManager)
+		NR_OSC_MapLoaded(Level);
 }
 
 void EventManager::WorldUnloaded(const FString& nextmap)
@@ -698,6 +703,8 @@ void EventManager::WorldThingDied(AActor* actor, AActor* inflictor)
 	// don't call anything if actor was destroyed on PostBeginPlay/BeginPlay/whatever.
 	if (actor->ObjectFlags & OF_EuthanizeMe)
 		return;
+	if (this != &staticEventManager)
+		NR_OSC_ThingDied(actor, inflictor);
 
 	if (ShouldCallStatic(true)) staticEventManager.WorldThingDied(actor, inflictor);
 
@@ -798,6 +805,8 @@ void EventManager::WorldThingDamaged(AActor* actor, AActor* inflictor, AActor* s
 	if (actor->ObjectFlags & OF_EuthanizeMe)
 		return;
 
+	if (this != &staticEventManager)
+		NR_OSC_PlayerDamaged(actor, inflictor, damage, mod);
 	if (ShouldCallStatic(true)) staticEventManager.WorldThingDamaged(actor, inflictor, source, damage, mod, flags, angle);
 
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
@@ -904,6 +913,8 @@ void EventManager::PlayerRespawned(int num)
 void EventManager::PlayerDied(int num)
 {
 	if (ShouldCallStatic(true)) staticEventManager.PlayerDied(num);
+	if (this != &staticEventManager)
+		NR_OSC_PlayerDied(num);
 
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
 		handler->PlayerDied(num);
@@ -2398,63 +2409,3 @@ void DStaticEventHandler::OnDestroy()
 // this is kinda like puke, except it distinguishes between local events and playsim events.
 CCMD(interfaceevent)
 {
-	int argc = argv.argc();
-
-	if (argc < 2 || argc > 5)
-	{
-		Printf("Usage: interfaceevent <name> [arg1] [arg2] [arg3]\n");
-	}
-	else
-	{
-		int arg[3] = { 0, 0, 0 };
-		int argn = min<int>(argc - 2, countof(arg));
-		for (int i = 0; i < argn; i++)
-			arg[i] = atoi(argv[2 + i]);
-		// call locally
-		primaryLevel->localEventManager->Console(-1, argv[1], arg[0], arg[1], arg[2], true, true);
-	}
-}
-
-CCMD(event)
-{
-	int argc = argv.argc();
-
-	if (argc < 2 || argc > 5)
-	{
-		Printf("Usage: event <name> [arg1] [arg2] [arg3]\n");
-	}
-	else
-	{
-		int arg[3] = { 0, 0, 0 };
-		int argn = min<int>(argc - 2, countof(arg));
-		for (int i = 0; i < argn; i++)
-			arg[i] = atoi(argv[2 + i]);
-		// call locally
-		primaryLevel->localEventManager->Console(-1, argv[1], arg[0], arg[1], arg[2], true, false);
-	}
-}
-
-CCMD(netevent)
-{
-	if (gamestate != GS_LEVEL/* && gamestate != GS_TITLELEVEL*/) // not sure if this should work in title level, but probably not, because this is for actual playing
-	{
-		DPrintf(DMSG_SPAMMY, "netevent cannot be used outside of a map.\n");
-		return;
-	}
-
-	int argc = argv.argc();
-
-	if (argc < 2 || argc > 5)
-	{
-		Printf("Usage: netevent <name> [arg1] [arg2] [arg3]\n");
-	}
-	else
-	{
-		int arg[3] = { 0, 0, 0 };
-		int argn = min<int>(argc - 2, countof(arg));
-		for (int i = 0; i < argn; i++)
-			arg[i] = atoi(argv[2 + i]);
-		// call networked
-		primaryLevel->localEventManager->SendNetworkEvent(argv[1], arg[0], arg[1], arg[2], true);
-	}
-}

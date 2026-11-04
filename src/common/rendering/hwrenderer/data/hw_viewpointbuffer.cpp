@@ -82,6 +82,7 @@ void HWViewpointBuffer::Set2D(FRenderState &di, int width, int height, int pll)
 	matrices.mGlobVis = 1.f;
 	matrices.mPalLightLevels = pll;
 	matrices.mClipLine.X = -10000000.0f;
+	matrices.uNrClock = FVector4(0.f, 0.f, 0.f, 0.f); // [NR] 2D passes do not read the beat clock
 	matrices.mShadowmapFilter = gl_shadowmap_filter;
 	matrices.mLightBlendMode = 0;
 

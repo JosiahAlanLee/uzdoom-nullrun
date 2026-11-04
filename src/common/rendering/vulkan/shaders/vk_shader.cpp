@@ -195,6 +195,7 @@ static const char *shaderBindings = R"(
 
 		vec4 uCameraPos;
 		vec4 uClipLine;
+		vec4 uNrClock;
 
 		float uGlobVis;			// uGlobVis = R_GetGlobVis(r_visibility) / 32.0
 		int uPalLightLevels;
