@@ -263,6 +263,8 @@ public:
 	virtual void FirstEye() {}
 	virtual void NextEye(int eyecount) {}
 	virtual void SetSceneRenderTarget(bool useSSAO) {}
+	// Preserve depth before a HUD model replaces the main scene depth buffer.
+	virtual void ResolveSceneDepth(bool useSSAO) {}
 	virtual void UpdateShadowMap() {}
 	virtual void WaitForCommands(bool finish) {}
 	virtual void SetSaveBuffers(bool yes) {}

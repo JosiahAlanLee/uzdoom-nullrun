@@ -479,6 +479,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		// Capture the main eye matrices before portals and HUD drawing change state.
 		if (mainview)
 		{
+			hw_postprocess.customShaders.BeginScene();
 			if (hw_postprocess.water.Enabled()) CollectWater(camera->Level, vp.Pos);
 			else SetWaterState(0, 0, false);
 		}

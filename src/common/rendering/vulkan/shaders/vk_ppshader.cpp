@@ -28,11 +28,11 @@
 #include "filesystem.h"
 #include "cmdlib.h"
 
-VkPPShader::VkPPShader(VulkanRenderDevice* fb, PPShader *shader) : fb(fb)
+VkPPShader::VkPPShader(VulkanRenderDevice* fb, PPShader *shader) : fb(fb), UniformBuffer(shader->UniformBuffer)
 {
 	FString prolog;
 	if (!shader->Uniforms.empty())
-		prolog = UniformBlockDecl::Create("Uniforms", shader->Uniforms, -1);
+		prolog = UniformBlockDecl::Create("Uniforms", shader->Uniforms, UniformBuffer ? CUSTOM_PP_UNIFORMS_BINDING : -1);
 
 	// Add automatic uniforms in separate block at AUTOMATIC_UNIFORMS_BINDING
 	prolog.AppendFormat("layout(set = 0, binding = %d) uniform AutomaticUniforms {\n", AUTOMATIC_UNIFORMS_BINDING);

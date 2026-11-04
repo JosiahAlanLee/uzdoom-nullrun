@@ -37,6 +37,7 @@ public:
 	void Reset();
 
 	VulkanRenderDevice* fb = nullptr;
+	bool UniformBuffer = false;
 	std::list<VkPPShader*>::iterator it;
 
 	std::unique_ptr<VulkanShader> VertexShader;

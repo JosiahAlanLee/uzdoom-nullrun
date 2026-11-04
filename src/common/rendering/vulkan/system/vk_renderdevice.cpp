@@ -42,6 +42,9 @@
 #include "vk_renderdevice.h"
 #include "vulkan/renderer/vk_descriptorset.h"
 #include "vulkan/renderer/vk_postprocess.h"
+#include "vulkan/renderer/vk_pprenderstate.h"
+#include "vulkan/textures/vk_imagetransition.h"
+#include "hwrenderer/postprocessing/hw_postprocess.h"
 #include "vulkan/renderer/vk_raytrace.h"
 #include "vulkan/renderer/vk_renderpass.h"
 #include "vulkan/renderer/vk_renderstate.h"
@@ -555,6 +558,20 @@ void VulkanRenderDevice::AmbientOccludeScene(float m5)
 void VulkanRenderDevice::SetSceneRenderTarget(bool useSSAO)
 {
 	mRenderState->SetRenderTarget(&GetBuffers()->SceneColor, GetBuffers()->SceneDepthStencil.View.get(), GetBuffers()->GetWidth(), GetBuffers()->GetHeight(), VK_FORMAT_R16G16B16A16_SFLOAT, GetBuffers()->GetSceneSamples());
+}
+
+void VulkanRenderDevice::ResolveSceneDepth(bool useSSAO)
+{
+	VkPPRenderState renderstate(this);
+	hw_postprocess.customShaders.ResolveDepth(&renderstate);
+	// Sampling ended the scene render pass. Resume with LOAD semantics and put
+	// both sampled attachments back in attachment layouts before the HUD clear.
+	auto buffers = GetBuffers();
+	VkImageTransition()
+		.AddImage(&buffers->SceneColor, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false)
+		.AddImage(&buffers->SceneDepthStencil, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, false)
+		.Execute(GetCommands()->GetDrawCommands());
+	SetSceneRenderTarget(useSSAO);
 }
 
 bool VulkanRenderDevice::RaytracingEnabled()

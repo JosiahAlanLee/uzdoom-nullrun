@@ -33,6 +33,8 @@
 #include "gl_framebuffer.h"
 #include "gl_renderer.h"
 #include "gl_modelshadow.h"
+#include "gl_renderstate.h"
+#include "hwrenderer/postprocessing/hw_postprocess.h"
 #include "gl_renderbuffers.h"
 #include "gl_samplers.h"
 #include "hw_clock.h"
@@ -422,6 +424,16 @@ void OpenGLFrameBuffer::NextEye(int eyecount)
 void OpenGLFrameBuffer::SetSceneRenderTarget(bool useSSAO)
 {
 	GLRenderer->mBuffers->BindSceneFB(useSSAO);
+}
+
+void OpenGLFrameBuffer::ResolveSceneDepth(bool useSSAO)
+{
+	GLPPRenderState renderstate(GLRenderer->mBuffers);
+	hw_postprocess.customShaders.ResolveDepth(&renderstate);
+	// The copy binds an offscreen target and the fullscreen vertex buffer.
+	// Restore the scene target and invalidate cached geometry bindings for HUD draw.
+	SetSceneRenderTarget(useSSAO);
+	gl_RenderState.ResetVertexBuffer();
 }
 
 void OpenGLFrameBuffer::UpdateShadowMap()

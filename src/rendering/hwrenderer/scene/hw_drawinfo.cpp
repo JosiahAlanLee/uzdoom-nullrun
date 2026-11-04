@@ -24,6 +24,7 @@
 #include "hw_portal.h"
 #include "hw_renderstate.h"
 #include "hw_drawinfo.h"
+#include "hwrenderer/postprocessing/hw_postprocess.h"
 #include "po_man.h"
 #include "models.h"
 #include "hw_clock.h"
@@ -920,6 +921,14 @@ void HWDrawInfo::EndDrawScene(sector_t * viewsector, FRenderState &state)
 	const bool renderHUDModel = IsHUDModelForPlayerAvailable(players[consoleplayer].camera->player);
 	if (renderHUDModel)
 	{
+		// A HUD model clears/replaces scene depth. Capture it first; Pass1 reuses
+		// this eye's snapshot rather than copying the HUD depth over it again.
+		if (hw_postprocess.customShaders.NeedsDepth())
+		{
+			screen->ResolveSceneDepth(state.GetPassType() == GBUFFER_PASS);
+			const auto &bounds = screen->mSceneViewport;
+			state.SetViewport(bounds.left, bounds.top, bounds.width, bounds.height);
+		}
 		// [BB] The HUD model should be drawn over everything else already drawn.
 		state.Clear(CT_Depth);
 		screen->mBones->Map();

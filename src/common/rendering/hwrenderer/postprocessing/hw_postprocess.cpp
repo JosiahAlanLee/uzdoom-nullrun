@@ -906,9 +906,8 @@ CVAR(Bool, gl_custompost, true, 0)
 
 bool PPCustomShaders::NeedsDepth() const
 {
-	// Vulkan needs separate clip-coordinate validation before exposing this API.
 	if (hw_postprocess.water.Enabled()) return true;
-	if (gl_custompost && !screen->IsVulkan())
+	if (gl_custompost)
 	{
 		for (const auto &shader : PostProcessShaders)
 		{
@@ -927,7 +926,7 @@ void PPCustomShaders::SetSceneMatrices(const VSMatrix &projection, const VSMatri
 
 void PPCustomShaders::ResolveDepth(PPRenderState *renderstate)
 {
-	if (!NeedsDepth()) return;
+	if (DepthResolved || !NeedsDepth()) return;
 	const auto &viewport = screen->mScreenViewport;
 	if (DepthTexture.Width != viewport.width || DepthTexture.Height != viewport.height)
 		DepthTexture = { viewport.width, viewport.height, PixelFormat::R32f };
@@ -945,6 +944,7 @@ void PPCustomShaders::ResolveDepth(PPRenderState *renderstate)
 	renderstate->SetOutputTexture(&DepthTexture);
 	renderstate->SetNoBlend();
 	renderstate->Draw();
+	DepthResolved = true;
 }
 
 void PPCustomShaders::Run(PPRenderState *renderstate, FString target)
@@ -966,8 +966,7 @@ void PPCustomShaders::Run(PPRenderState *renderstate, FString target)
 	for (auto &shader : mShaders)
 	{
 		if (!shader->Desc->Enabled) shader->ResetFogHistory();
-		if (shader->Desc->Target == target && shader->Desc->Enabled &&
-			(!shader->Desc->NeedsDepth || !screen->IsVulkan()))
+		if (shader->Desc->Target == target && shader->Desc->Enabled)
 		{
 			shader->Run(renderstate);
 		}
@@ -1102,6 +1101,7 @@ float FogModelVisibility(vec3 doomPosition, int lightSlot) {
 	// Note: Automatic uniforms (InputTimeDelta, InputTime, InputTimeGame) are added by backends
 
 	Shader = PPShader(Desc->ShaderLumpName, prolog, Fields);
+	Shader.UniformBuffer = UniformStructSize > 128;
 }
 
 void PPCustomShaderInstance::Run(PPRenderState *renderstate)

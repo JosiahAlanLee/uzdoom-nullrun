@@ -41,6 +41,7 @@ class PPShader;
 // Binding point for automatic uniforms (separate from user uniforms)
 // Chosen to not conflict with texture bindings (0-N) or shadow map buffers
 constexpr int AUTOMATIC_UNIFORMS_BINDING = 15;
+constexpr int CUSTOM_PP_UNIFORMS_BINDING = 16;
 
 enum class ETonemapMode : uint8_t
 {
@@ -347,6 +348,7 @@ public:
 	FString Defines;
 	std::vector<UniformFieldDesc> Uniforms;
 	int Version = 330;
+	bool UniformBuffer = false; // Large custom blocks exceed Vulkan push-constant limits.
 
 	std::unique_ptr<PPShaderBackend> Backend;
 };
@@ -889,6 +891,7 @@ public:
 	void Run(PPRenderState *renderstate, FString target);
 	void UpdateLastInputTexture(PPRenderState *renderstate);
 	bool NeedsDepth() const;
+	void BeginScene() { DepthResolved = false; }
 	void SetSceneMatrices(const VSMatrix &projection, const VSMatrix &view);
 	void ResolveDepth(PPRenderState *renderstate);
 
@@ -897,6 +900,7 @@ public:
 
 private:
 	void CreateShaders();
+	bool DepthResolved = false; // Valid only for the current main-view eye.
 	PPShader DepthCopy = { "shaders/pp/customdepth.fp", "", LinearDepthUniforms::Desc() };
 	PPShader DepthCopyMS = { "shaders/pp/customdepth.fp", "#define MULTISAMPLE\n", LinearDepthUniforms::Desc() };
 
