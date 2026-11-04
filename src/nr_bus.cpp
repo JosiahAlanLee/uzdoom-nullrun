@@ -368,7 +368,13 @@ void TraceViewpoint(const float* v,const float* e) {
     static int lastTic=-1;
     // Multiple rendered frames can share a tic; bits identify the exact snapshot.
     lastTic=gametic;
-    uint32_t bits[8];std::memcpy(bits,v,16);std::memcpy(bits+4,e,16);
+    // Independent expected values come from the CPU clock, not the upload.
+    const auto& s=cachedClock;
+    float expected[8]={float(s.phase),float(s.barBeat),float(s.bar),float(s.tempo),
+        float(s.bpb),float(s.running),float(s.external),0};
+    if(std::memcmp(expected,v,16) || std::memcmp(expected+4,e,16))
+        Printf("NR_CLOCK_UPLOAD_MISMATCH tic=%d\n",gametic);
+    uint32_t bits[8];std::memcpy(bits,expected,sizeof(bits));
     Printf("NR_CLOCK_CPU tic=%d bits=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x\n",lastTic,
         bits[0],bits[1],bits[2],bits[3],bits[4],bits[5],bits[6],bits[7]);
 }
