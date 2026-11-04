@@ -7,3 +7,10 @@ CVAR(String, nr_test_string, "original", CVAR_NROSC)
 CVAR(Bool, nr_test_bool, false, CVAR_NROSC)
 CVAR(Bool, nr_test_profileoff, false, 0)
 CVAR(Bool, nr_test_traceclock, false, 0)
+
+// A trusted native mod callback can close the listener during dispatch.
+EXTERN_CVAR(Int, nr_osc_port)
+CUSTOM_CVAR(Int, nr_test_disable_bus, 0, CVAR_NROSC)
+{
+    if (self) nr_osc_port = 0;
+}

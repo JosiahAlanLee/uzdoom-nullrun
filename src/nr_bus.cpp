@@ -294,7 +294,7 @@ void NR_OSC_Poll() {
         }
         ++events;++accepted;sender=from;haveSender=true;
         dispatch(m,true,dispatchMs);
-        // A trusted mod handler may change nr_osc_port during NetworkProcess.
+        // A trusted cvar callback or mod handler may change the listener.
         if(sock==Invalid || !NR_OSC_Enabled)return;
         if(debugLine())Printf("NR_OSC: got %s (%d args)\n",m.address,m.nargs);
     }

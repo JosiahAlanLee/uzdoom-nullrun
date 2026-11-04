@@ -7,11 +7,6 @@ class NROscTest : EventHandler
     }
     override void NetworkProcess(ConsoleEvent e)
     {
-        if (e.Name == "disable_bus")
-        {
-            CVar.GetCVar("nr_osc_port").SetInt(0);
-            return;
-        }
         if (e.Name == "burst")
         {
             let target = Actor.Spawn("DoomImp", players[consoleplayer].mo.Pos + (128, 0, 0));
