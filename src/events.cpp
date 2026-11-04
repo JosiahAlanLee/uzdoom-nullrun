@@ -2409,6 +2409,58 @@ void DStaticEventHandler::OnDestroy()
 // this is kinda like puke, except it distinguishes between local events and playsim events.
 CCMD(interfaceevent)
 {
+	int argc = argv.argc();
+
+	if (argc < 2 || argc > 5)
+	{
+		Printf("Usage: interfaceevent <name> [arg1] [arg2] [arg3]\n");
+	}
+	else
+	{
+		int arg[3] = { 0, 0, 0 };
+		int argn = min<int>(argc - 2, countof(arg));
+		for (int i = 0; i < argn; i++)
+			arg[i] = atoi(argv[2 + i]);
+		// call locally
+		primaryLevel->localEventManager->Console(-1, argv[1], arg[0], arg[1], arg[2], true, true);
+	}
+}
+
+CCMD(event)
+{
+	int argc = argv.argc();
+
+	if (argc < 2 || argc > 5)
+	{
+		Printf("Usage: event <name> [arg1] [arg2] [arg3]\n");
+	}
+	else
+	{
+		int arg[3] = { 0, 0, 0 };
+		int argn = min<int>(argc - 2, countof(arg));
+		for (int i = 0; i < argn; i++)
+			arg[i] = atoi(argv[2 + i]);
+		// call locally
+		primaryLevel->localEventManager->Console(-1, argv[1], arg[0], arg[1], arg[2], true, false);
+	}
+}
+
+CCMD(netevent)
+{
+	if (gamestate != GS_LEVEL/* && gamestate != GS_TITLELEVEL*/) // not sure if this should work in title level, but probably not, because this is for actual playing
+	{
+		DPrintf(DMSG_SPAMMY, "netevent cannot be used outside of a map.\n");
+		return;
+	}
+
+	int argc = argv.argc();
+
+	if (argc < 2 || argc > 5)
+	{
+		Printf("Usage: netevent <name> [arg1] [arg2] [arg3]\n");
+	}
+	else
+	{
 		int arg[3] = { 0, 0, 0 };
 		int argn = min<int>(argc - 2, countof(arg));
 		for (int i = 0; i < argn; i++)
