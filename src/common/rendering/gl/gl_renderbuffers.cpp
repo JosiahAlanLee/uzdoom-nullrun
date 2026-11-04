@@ -27,6 +27,7 @@
 #include "hw_cvars.h"
 #include "gl_debug.h"
 #include "gl_renderer.h"
+#include "gl_modelshadow.h"
 #include "gl_renderbuffers.h"
 #include "gl_postprocessstate.h"
 #include "gl_shaderprogram.h"
@@ -900,6 +901,9 @@ void GLPPRenderState::Draw()
 
 		case PPTextureType::ShadowMap:
 			buffers->BindShadowMapTexture(index);
+			break;
+		case PPTextureType::ModelShadowMap:
+			GLRenderer->mModelShadowMap->BindTexture(index);
 			break;
 
 		case PPTextureType::SceneDepth:

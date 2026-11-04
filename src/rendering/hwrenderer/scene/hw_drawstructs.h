@@ -369,6 +369,7 @@ public:
 class HWSprite
 {
 public:
+	bool ModelContact = false;
 	int lightlevel;
 	uint8_t foglevel;
 	uint8_t hw_styleflags;

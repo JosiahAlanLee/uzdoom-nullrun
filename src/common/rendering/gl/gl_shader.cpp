@@ -37,6 +37,7 @@
 #include "gl_debug.h"
 #include "matrix.h"
 #include "gl_renderer.h"
+#include "gl_modelshadow.h"
 #include <map>
 #include <memory>
 
@@ -489,12 +490,33 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	FString fp_comb = vp_comb;
 	vp_comb << defines << i_data.GetChars();
 	fp_comb << "$placeholder$\n" << defines << i_data.GetChars();
+	if (mHasModelShadows)
+	{
+		fp_comb << "uniform int ModelShadowEnabled;\nuniform sampler2D ModelShadowAtlas;\nuniform vec4 ModelShadowPositions[4];\nuniform vec4 ModelShadowRows;\n";
+		fp_comb << GetStringFromLump(fileSystem.CheckNumForFullName("shaders/glsl/modelshadow_sample.glsl"));
+	}
 
 	vp_comb << "#line 1\n";
 	fp_comb << "#line 1\n";
 
 	vp_comb << RemoveLayoutLocationDecl(GetStringFromLump(vp_lump), "out").GetChars() << "\n";
-	fp_comb << RemoveLayoutLocationDecl(GetStringFromLump(fp_lump), "in").GetChars() << "\n";
+	FString fragment = GetStringFromLump(fp_lump);
+	if (mHasModelShadows)
+	{
+		FString helper = R"(float modelShadowAttenuation(vec4 lightpos, float lightcolorA)
+{
+    if(ModelShadowEnabled==0) return 1.0;
+    float row=abs(lightcolorA)-1.0;
+    for(int i=0;i<4;++i) if(ModelShadowPositions[i].w>0.0 && abs(ModelShadowRows[i]-row)<.1)
+        return sampleModelShadow(ModelShadowAtlas,pixelpos.xyz-lightpos.xyz,i);
+    return 1.0;
+}
+
+)";
+		fragment.Substitute("#ifdef SUPPORTS_RAYTRACING", (helper + "#ifdef SUPPORTS_RAYTRACING").GetChars());
+		fragment.Substitute("return shadowmapAttenuation(lightpos, shadowIndex);", "return shadowmapAttenuation(lightpos, shadowIndex) * modelShadowAttenuation(lightpos, lightcolorA);");
+	}
+	fp_comb << RemoveLayoutLocationDecl(fragment, "in").GetChars() << "\n";
 	FString placeholder = "\n";
 	TArray<FString> filenames_for_error;
 
@@ -782,6 +804,11 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 
 	int shadowmapindex = glGetUniformLocation(hShader, "ShadowMap");
 	if (shadowmapindex != -1) glUniform1i(shadowmapindex, 16);
+	int modelmapindex = glGetUniformLocation(hShader, "ModelShadowAtlas");
+	if (modelmapindex != -1) glUniform1i(modelmapindex, 18);
+	mModelShadowEnabled = glGetUniformLocation(hShader, "ModelShadowEnabled");
+	mModelShadowPositions = glGetUniformLocation(hShader, "ModelShadowPositions");
+	mModelShadowRows = glGetUniformLocation(hShader, "ModelShadowRows");
 
 	int lightmapindex = glGetUniformLocation(hShader, "LightMap");
 	if (lightmapindex != -1) glUniform1i(lightmapindex, 17);
@@ -819,6 +846,25 @@ FShader::~FShader()
 bool FShader::Bind()
 {
 	GLRenderer->mShaderManager->SetActiveShader(this);
+	bool ready = screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady;
+	if (mModelShadowEnabled >= 0 && ready != mModelShadowLastEnabled)
+	{
+		glUniform1i(mModelShadowEnabled, ready);
+		mModelShadowLastEnabled = ready;
+	}
+	if (mModelShadowEnabled >= 0 && ready && mModelShadowVersion != GLRenderer->mModelShadowMap->Version)
+	{
+		mModelShadowVersion = GLRenderer->mModelShadowMap->Version;
+		glUniform4fv(mModelShadowPositions, 4, &screen->mShadowMap.FogPositions[0][0]);
+		float rows[4];
+		for (int i = 0; i < 4; ++i) rows[i] = screen->mShadowMap.FogColors[i][3];
+		glUniform4fv(mModelShadowRows, 1, rows);
+		GLint active;
+		glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+		GLRenderer->mModelShadowMap->BindTexture(18);
+		glBindSampler(18, 0);
+		glActiveTexture(active);
+	}
 	return true;
 }
 
@@ -839,7 +885,7 @@ FShader *FShaderCollection::Compile (const char *ShaderName, const char *ShaderP
 	FShader *shader = NULL;
 	try
 	{
-		shader = new FShader(ShaderName);
+		shader = new FShader(ShaderName, mModelShadows);
 		if (!shader->Load(ShaderName, "shaders/glsl/main.vp", "shaders/glsl/main.fp", ShaderPath, LightModePath, defines.GetChars()))
 		{
 			I_FatalError("Unable to load shader %s\n", ShaderName);
@@ -863,7 +909,10 @@ FShader *FShaderCollection::Compile (const char *ShaderName, const char *ShaderP
 FShaderManager::FShaderManager()
 {
 	for (int passType = 0; passType < MAX_PASS_TYPES; passType++)
+	{
 		mPassShaders.Push(new FShaderCollection((EPassType)passType));
+		mModelPassShaders.Push(nullptr);
+	}
 }
 
 bool FShaderManager::CompileNextShader()
@@ -887,6 +936,23 @@ FShaderManager::~FShaderManager()
 
 	for (auto collection : mPassShaders)
 		delete collection;
+	for (auto collection : mModelPassShaders)
+		delete collection;
+}
+
+FShaderCollection *FShaderManager::GetCollection(EPassType passType)
+{
+	if (screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady)
+	{
+		auto &collection = mModelPassShaders[passType];
+		if (!collection)
+		{
+			collection = new FShaderCollection(passType, true);
+			while (!collection->CompileNextShader()) { }
+		}
+		return collection;
+	}
+	return mPassShaders[passType];
 }
 
 void FShaderManager::SetActiveShader(FShader *sh)
@@ -901,7 +967,7 @@ void FShaderManager::SetActiveShader(FShader *sh)
 FShader *FShaderManager::BindEffect(int effect, EPassType passType)
 {
 	if (passType < mPassShaders.Size() && mCompilePass == -1)
-		return mPassShaders[passType]->BindEffect(effect);
+		return GetCollection(passType)->BindEffect(effect);
 	else
 		return nullptr;
 }
@@ -916,7 +982,7 @@ FShader *FShaderManager::Get(unsigned int eff, bool alphateston, EPassType passT
 		eff = 0;
 
 	if (passType < mPassShaders.Size())
-		return mPassShaders[passType]->Get(eff, alphateston);
+		return GetCollection(passType)->Get(eff, alphateston);
 	else
 		return nullptr;
 }
@@ -927,9 +993,10 @@ FShader *FShaderManager::Get(unsigned int eff, bool alphateston, EPassType passT
 //
 //==========================================================================
 
-FShaderCollection::FShaderCollection(EPassType passType)
+FShaderCollection::FShaderCollection(EPassType passType, bool modelShadows)
 {
 	mPassType = passType;
+	mModelShadows = modelShadows;
 	mMaterialShaders.Clear();
 	mMaterialShadersNAT.Clear();
 	for (int i = 0; i < MAX_EFFECTS; i++)
@@ -997,7 +1064,7 @@ bool FShaderCollection::CompileNextShader()
 	}
 	else if (mCompileState == 3)
 	{
-		FShader *eff = new FShader(effectshaders[i].ShaderName);
+		FShader *eff = new FShader(effectshaders[i].ShaderName, mModelShadows);
 		if (!eff->Load(effectshaders[i].ShaderName, effectshaders[i].vp, effectshaders[i].fp1,
 						effectshaders[i].fp2, effectshaders[i].fp3, effectshaders[i].defines))
 		{

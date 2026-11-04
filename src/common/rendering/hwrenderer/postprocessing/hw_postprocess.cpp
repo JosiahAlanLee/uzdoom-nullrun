@@ -22,6 +22,8 @@
 
 #include "v_video.h"
 #include "hw_postprocess.h"
+#include "filesystem.h"
+#include "cmdlib.h"
 #include "hw_cvars.h"
 #include "hwrenderer/postprocessing/hw_postprocess_cvars.h"
 #include "hwrenderer/postprocessing/hw_postprocessshader.h"
@@ -1038,6 +1040,7 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 		AddUniformField(offset, FStringf("FogLightPosition%d", i), UniformType::Vec4, 16);
 		AddUniformField(offset, FStringf("FogLightColor%d", i), UniformType::Vec4, 16);
 	}
+	if (Desc->FogLayer) AddUniformField(offset, "FogModelShadows", UniformType::Int, sizeof(int));
 	UniformStructSize = ((int)offset + 15) / 16 * 16;
 
 	// Build the input textures
@@ -1076,6 +1079,18 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 
 	if (Desc->FogLayer)
 		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D FogShadowMap;\n", DepthTextureBinding + 1);
+	if (Desc->FogLayer)
+	{
+		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D FogModelShadowMap;\n", DepthTextureBinding + 2);
+		uniformTextures += GetStringFromLump(fileSystem.CheckNumForFullName("shaders/glsl/modelshadow_sample.glsl"));
+		uniformTextures += R"(
+float FogModelVisibility(vec3 doomPosition, int lightSlot) {
+    if(FogModelShadows==0) return 1.0;
+    vec4 p[4]=vec4[4](FogLightPosition0,FogLightPosition1,FogLightPosition2,FogLightPosition3);
+    return sampleModelShadow(FogModelShadowMap,(doomPosition-p[lightSlot].xyz).xzy,lightSlot);
+}
+)";
+	}
 	FString prolog;
 	prolog += uniformTextures;
 	prolog += pipelineInOut;
@@ -1213,6 +1228,9 @@ void PPCustomShaderInstance::SetTextures(PPRenderState *renderstate)
 		if (screen->mShadowMap.Enabled())
 			renderstate->SetInputSpecialType(DepthTextureBinding + 1, PPTextureType::ShadowMap);
 		else renderstate->SetInputTexture(DepthTextureBinding + 1, &hw_postprocess.customShaders.DepthTexture);
+		if (screen->mShadowMap.ModelDepthReady && !screen->IsVulkan())
+			renderstate->SetInputSpecialType(DepthTextureBinding + 2, PPTextureType::ModelShadowMap);
+		else renderstate->SetInputTexture(DepthTextureBinding + 2, &hw_postprocess.customShaders.DepthTexture);
 	}
 	if (LastInputTexture && *LastInputTexture && LastInputTextureBinding >= 0)
 	{
@@ -1308,6 +1326,11 @@ void PPCustomShaderInstance::SetUniforms(PPRenderState *renderstate)
 		float inverse[16];
 		hw_postprocess.customShaders.DepthInverseViewProjection.copy(inverse);
 		memcpy(&uniforms[FieldOffset["DepthInverseViewProjection"]], inverse, sizeof(inverse));
+	}
+	if (Desc->FogLayer)
+	{
+		int ready = screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady && !screen->IsVulkan();
+		memcpy(&uniforms[FieldOffset["FogModelShadows"]], &ready, sizeof(ready));
 	}
 	if (Desc->FogLayer) for (int i = 0; i < 4; ++i)
 	{

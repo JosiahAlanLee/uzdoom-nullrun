@@ -62,3 +62,21 @@ Before publishing, rebase/cherry-pick this small feature onto the real upstream 
 ## Fog v2 follow-up
 
 The opt-in `FogLayer` path now gives beforebloom shaders independent RGBA16F fog-only history, EMA and luminance/opacity limits, plus 1×/½× resolution with depth-aware upsampling. It never applies the temporal limiter to scene colour. The example ports Argon's reviewed closed-form height fog, cone-clipped shafts, HG, IGN and 3D curl density, with designated-light uniforms sent by ZScript. See [tests/fog-v2/README.md](tests/fog-v2/README.md) for the complete contract, math corrections, native proof, measured GPU cost and limitations. Older v1 fixtures remain unchanged.
+## Experimental IQM model shadow depth (#28)
+
+`gl_light_shadowmap_models` (default false) adds an OpenGL skinned IQM depth
+pass for the four practical point lights selected by FogLayer. It reuses native
+MODELDEF transforms, authoritative animation layers and bone buffer binding 7,
+then replays recorded meshes into a six-face radial-depth atlas per light.
+Walls/flats/models consume mesh depth alongside the wall map; FogLayer shaders
+can call `FogModelVisibility(doomXYZ, lightSlot)` for true mesh anti-shafts.
+Successful casters replace circles only in atlas-backed rows. Other lights and
+unsupported models retain the existing circle path. Eligible models also get
+a small floor contact patch. Render-scope bone hooks are shared by depth and
+colour passes, once per actor per main view while enabled.
+
+This is an opt-in experimental GL implementation, not a Vulkan implementation.
+Opaque IQM only; alpha-cutout skins, portals, unlinked actors and minimum-spec
+GPUs need follow-up. `tests/model-shadows/README.md` documents reproduction,
+limits and the isolated workstation trial. Visual, parity, performance and
+video-safety acceptance must be established from that trial's evidence.

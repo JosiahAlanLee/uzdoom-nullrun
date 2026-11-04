@@ -23,12 +23,25 @@
 #include <functional>
 
 class IDataBuffer;
+class AActor;
 
 class IShadowMap
 {
 public:
 	IShadowMap() { }
 	virtual ~IShadowMap();
+	// Transient input for the optional OpenGL model depth pass. Cleared after
+	// submission; never retain actor pointers across frames or level changes.
+	TArray<AActor *> ModelCasters;
+	double ModelTicFrac = 0;
+	bool ModelDepthReady = false;
+	int ModelDepthDraws = 0;
+	int ModelDepthTriangles = 0;
+	void MarkModelCaster(unsigned int index)
+	{
+		if (index < unsigned(ActorCasterCount())) mCasters[index*4+3] = 1;
+	}
+	void UploadCasterFlags();
 
 	void Reset();
 

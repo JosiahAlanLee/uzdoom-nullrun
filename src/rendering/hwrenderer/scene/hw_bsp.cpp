@@ -32,6 +32,7 @@
 #include "hw_clock.h"
 #include "flatvertices.h"
 #include "hw_vertexbuilder.h"
+#include "hw_models.h"
 #include "hw_walldispatcher.h"
 
 #include "p_visualthinker.h"
@@ -591,7 +592,7 @@ void HWDrawInfo::RenderThings(subsector_t * sub, sector_t * sector)
 			HWSprite sprite;
 
 			// [Nash] draw sprite shadow
-			if (R_ShouldDrawSpriteShadow(thing))
+			if (R_ShouldDrawSpriteShadow(thing) || ShouldDrawModelContactShadow(thing))
 			{
 				double dist = (thing->Pos() - vp.Pos).LengthSquared();
 				double check = r_actorspriteshadowdist;
@@ -622,7 +623,7 @@ void HWDrawInfo::RenderThings(subsector_t * sub, sector_t * sector)
 		HWSprite sprite;
 
 		// [Nash] draw sprite shadow
-		if (R_ShouldDrawSpriteShadow(thing))
+		if (R_ShouldDrawSpriteShadow(thing) || ShouldDrawModelContactShadow(thing))
 		{
 			double dist = (thing->Pos() - vp.Pos).LengthSquared();
 			double check = r_actorspriteshadowdist;

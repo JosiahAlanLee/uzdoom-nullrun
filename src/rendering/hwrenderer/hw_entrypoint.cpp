@@ -32,6 +32,7 @@
 #include "d_main.h"
 #include "g_cvars.h"
 #include "v_draw.h"
+#include "texturemanager.h"
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +40,7 @@
 
 #include "hw_lightbuffer.h"
 #include "hw_bonebuffer.h"
+#include "hw_models.h"
 #include "hw_cvars.h"
 #include "hwrenderer/data/hw_viewpointbuffer.h"
 #include "hwrenderer/scene/hw_fakeflat.h"
@@ -48,6 +50,7 @@
 #include "hwrenderer/postprocessing/hw_postprocess.h"
 
 EXTERN_CVAR(Bool, cl_capfps)
+EXTERN_CVAR(Bool, gl_light_shadowmap_models)
 extern bool NoInterpolateView;
 
 static SWSceneDrawer *swdrawer;
@@ -155,15 +158,18 @@ static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActo
 		candidates.Resize(MAX_CASTERS);
 	}
 
-	sm->SetActorCasterCount(candidates.Size());
+	sm->SetActorCasterCount(gl_light_shadowmap_actors ? candidates.Size() : 0);
+	sm->ModelTicFrac = ticFrac;
 	for (unsigned int i = 0; i < candidates.Size(); i++)
 	{
 		const CasterCandidate &candidate = candidates[i];
 		AActor *mo = candidate.actor;
+		if (gl_light_shadowmap_models && !screen->IsVulkan()) sm->ModelCasters.Push(mo);
 		// Floats, like the light list: the shadow map only stores relative
 		// 2D distances, and the GPU path works in floats anyway.
 		float cradius = gl_light_shadowmap_actors_renderradius ? (float)mo->RenderRadius() : (float)mo->radius;
-		sm->SetActorCaster(i, (float)candidate.pos.X, (float)candidate.pos.Y, cradius);
+		if (gl_light_shadowmap_actors)
+			sm->SetActorCaster(i, (float)candidate.pos.X, (float)candidate.pos.Y, cradius);
 	}
 }
 
@@ -171,6 +177,8 @@ static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActo
 void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 {
 	IShadowMap* sm = &screen->mShadowMap;
+	sm->ModelCasters.Clear();
+	sm->ModelDepthReady = false;
 	int lightindex = 0;
 	sm->ClearFogLights();
 
@@ -179,7 +187,7 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 	{
 		IShadowMap::LightsProcessed++;
 		// A convex room needs no wall shadow map, but still needs actor columns.
-		const bool actorShadows = gl_light_shadowmap_actors && !light->DontShadowmap();
+		const bool actorShadows = (gl_light_shadowmap_actors || (gl_light_shadowmap_models && !screen->IsVulkan())) && !light->DontShadowmap();
 		if ((light->shadowmapped || actorShadows) && light->IsActive() && lightindex < 1024)
 		{
 			IShadowMap::LightsShadowmapped++;
@@ -227,7 +235,7 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 	// Actor column casters (wishlist item 22a). With the cvar off the list is
 	// empty, the uploaded buffer is zero-sized and both shadow consumers
 	// (CPU RayTest and shadowmap.fp) skip the circle tests entirely.
-	if (gl_light_shadowmap_actors && camera != nullptr)
+	if ((gl_light_shadowmap_actors || (gl_light_shadowmap_models && !screen->IsVulkan())) && camera != nullptr)
 	{
 		CollectActorShadowCasters(sm, Level, camera, ticFrac);
 	}
@@ -247,6 +255,10 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bounds, float fov, float ratio, float fovratio, bool mainview, bool toscreen)
 {
 	auto& RenderState = *screen->RenderState();
+	if (mainview && toscreen) ResetModelShadowPoses();
+	// Register the contact material before scene workers can request it.
+	if (gl_light_shadowmap_models && !screen->IsVulkan())
+		TexMan.CheckForTexture("graphics/model-contact.png", ETextureType::MiscPatch);
 
 	R_SetupFrame(mainvp, r_viewwindow, camera);
 

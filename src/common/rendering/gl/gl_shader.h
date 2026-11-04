@@ -229,6 +229,12 @@ class FShader
 	unsigned int hVertProg;
 	unsigned int hFragProg;
 	FName mName;
+	bool mHasModelShadows = false;
+	int mModelShadowEnabled = -1;
+	int mModelShadowPositions = -1;
+	int mModelShadowRows = -1;
+	int mModelShadowLastEnabled = 0;
+	unsigned int mModelShadowVersion = ~0u;
 
 	FBufferedUniform1f muDesaturation;
 	FBufferedUniform1i muFogEnabled;
@@ -276,8 +282,8 @@ class FShader
 	bool currentModelMatrixState = true;
 
 public:
-	FShader(const char *name)
-		: mName(name)
+	FShader(const char *name, bool modelShadows = false)
+		: mName(name), mHasModelShadows(modelShadows)
 	{
 		hShader = hVertProg = hFragProg = 0;
 	}
@@ -310,6 +316,8 @@ private:
 
 	FShader *mActiveShader = nullptr;
 	TArray<FShaderCollection*> mPassShaders;
+	TArray<FShaderCollection*> mModelPassShaders;
+	FShaderCollection *GetCollection(EPassType passType);
 	int mCompilePass = 0;
 
 	friend class FShader;
@@ -322,11 +330,12 @@ class FShaderCollection
 	FShader *mEffectShaders[MAX_EFFECTS];
 	int mCompileState = 0, mCompileIndex = 0;
 	EPassType mPassType;
+	bool mModelShadows = false;
 
 	void Clean();
 
 public:
-	FShaderCollection(EPassType passType);
+	FShaderCollection(EPassType passType, bool modelShadows = false);
 	~FShaderCollection();
 	FShader *Compile(const char *ShaderName, const char *ShaderPath, const char *LightModePath, const char *shaderdefines, bool usediscard, EPassType passType);
 	int Find(const char *mame);

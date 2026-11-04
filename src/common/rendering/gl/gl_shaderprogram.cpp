@@ -349,18 +349,25 @@ void FPresent3DRowShader::Bind()
 
 void FShadowMapShader::Bind()
 {
-	if (!mShader)
+	bool modelDepth = screen->mShadowMap.ModelDepthReady;
+	auto &shader = modelDepth ? mModelShader : mShader;
+	if (!shader)
 	{
-		FString prolog = Uniforms.CreateDeclaration("Uniforms", ShadowMapUniforms::Desc());
+		auto fields = ShadowMapUniforms::Desc();
+		if (!modelDepth) fields.pop_back(); // preserve the original feature-off source
+		FString prolog = Uniforms.CreateDeclaration("Uniforms", fields);
+		FString fragment = GetStringFromLump(fileSystem.CheckNumForFullName("shaders/pp/shadowmap.fp"));
+		if (modelDepth)
+			fragment.Substitute("vec4 caster = casters[i];", "vec4 caster = casters[i];\nif (caster.w > 0.0 && any(lessThan(abs(ModelShadowRows-vec4(lightIndex)),vec4(.1)))) continue;");
 
-		mShader.reset(new FShaderProgram());
-		mShader->Compile(FShaderProgram::Vertex, "shaders/pp/screenquad.vp", "", 430);
-		mShader->Compile(FShaderProgram::Fragment, "shaders/pp/shadowmap.fp", prolog.GetChars(), 430);
-		mShader->Link("shaders/glsl/shadowmap");
-		mShader->SetUniformBufferLocation(Uniforms.BindingPoint(), "Uniforms");
+		shader.reset(new FShaderProgram());
+		shader->Compile(FShaderProgram::Vertex, "shaders/pp/screenquad.vp", "", 430);
+		shader->Compile(FShaderProgram::Fragment, "shaders/pp/shadowmap.fp", fragment, prolog.GetChars(), 430);
+		shader->Link("shaders/glsl/shadowmap");
+		shader->SetUniformBufferLocation(Uniforms.BindingPoint(), "Uniforms");
 		Uniforms.Init();
 	}
-	mShader->Bind();
+	shader->Bind();
 }
 
 }

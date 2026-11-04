@@ -32,8 +32,38 @@
 #include "hwrenderer/scene/hw_portal.h"
 #include "hw_bonebuffer.h"
 #include "hw_models.h"
+#include "events.h"
+#include <unordered_set>
 
 CVAR(Bool, gl_light_models, true, CVAR_ARCHIVE)
+EXTERN_CVAR(Bool, gl_light_shadowmap_models)
+
+static std::unordered_set<AActor *> ShadowPoses;
+
+void ResetModelShadowPoses()
+{
+	ShadowPoses.clear();
+}
+
+void AnimateModelBones(AActor *actor, double ticFrac)
+{
+	if (!(actor->flags9 & MF9_DECOUPLEDANIMATIONS)) return;
+	// Both shadow and colour passes use the same procedural pose. In the
+	// opt-in path, a render-scope hook also runs for offscreen casters, once
+	// per main view rather than once per cube face or visible portal copy.
+	if (gl_light_shadowmap_models && !screen->IsVulkan() && !ShadowPoses.insert(actor).second) return;
+	IFVIRTUALPTR(actor, AActor, AnimateBones)
+	{
+		CallVM<void>(func, actor, ticFrac);
+	}
+}
+
+bool ShouldDrawModelContactShadow(AActor *actor)
+{
+	if (!gl_light_shadowmap_models || screen->IsVulkan() || actor->renderflags & RF_NOSPRITESHADOW) return false;
+	if (!(actor->flags3 & MF3_ISMONSTER) && !actor->player && !(actor->renderflags & RF_CASTSPRITESHADOW)) return false;
+	return FindModelFrame(actor, actor->sprite, actor->frame, !!(actor->flags & MF_DROPPED)) != nullptr;
+}
 
 VSMatrix FHWModelRenderer::GetViewToWorldMatrix()
 {

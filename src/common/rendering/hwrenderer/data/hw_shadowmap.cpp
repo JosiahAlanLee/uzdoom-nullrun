@@ -155,6 +155,12 @@ void IShadowMap::UploadLights()
 }
 
 
+void IShadowMap::UploadCasterFlags()
+{
+	if (mCasterList && mCasters.Size())
+		mCasterList->SetData(sizeof(float)*mCasters.Size(), mCasters.Data(), BufferUsageType::Stream);
+}
+
 void IShadowMap::UploadAABBTree()
 {
 	if (mNewTree)
