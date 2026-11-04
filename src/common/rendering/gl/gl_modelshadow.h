@@ -13,7 +13,7 @@ namespace OpenGLRenderer
 {
 class FShaderProgram;
 
-// Experimental depth atlas for the four practical lights selected for fog.
+// Experimental depth atlas for the four room lights and reserved player lamp.
 // All meshes are submitted once, then replayed into six faces per light.
 class FGLModelShadowMap : public FModelRenderer
 {

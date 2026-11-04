@@ -29,7 +29,7 @@ float modelRadialDepth(sampler2D atlas,vec3 d,int slot)
 {
     int face;vec2 uv;modelCubeProject(d,face,uv);
     uv=clamp(uv,vec2(.5/256.0),vec2(1.0-.5/256.0));
-    return texture(atlas,(uv+vec2(face,slot))/vec2(6,4)).r;
+    return texture(atlas,(uv+vec2(face,slot))/vec2(6,5)).r;
 }
 float sampleModelShadow(sampler2D atlas,vec3 d,int slot)
 {

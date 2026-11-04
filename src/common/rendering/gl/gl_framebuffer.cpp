@@ -454,6 +454,7 @@ void OpenGLFrameBuffer::UpdateShadowMap()
 		for (int i = 0; i < 4; ++i)
 			GLRenderer->mShadowMapShader->Uniforms->ModelShadowRows[i] = screen->mShadowMap.ModelDepthReady && screen->mShadowMap.FogPositions[i][3] > 0
 				? screen->mShadowMap.FogColors[i][3] : -1;
+		GLRenderer->mShadowMapShader->Uniforms->PlayerShadowRow = screen->mShadowMap.ModelDepthReady && screen->mShadowMap.FogPositions[4][3] > 0 ? screen->mShadowMap.FogColors[4][3] : -1;
 		GLRenderer->mShadowMapShader->Uniforms.SetData();
 		static_cast<GLDataBuffer*>(GLRenderer->mShadowMapShader->Uniforms.GetBuffer())->BindBase();
 

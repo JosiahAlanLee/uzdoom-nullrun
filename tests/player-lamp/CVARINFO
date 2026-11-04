@@ -1,0 +1,3 @@
+server int nr_lamp_mode = 1;
+server float nr_lamp_radius = 256;
+server bool nr_lamp_trace = false;

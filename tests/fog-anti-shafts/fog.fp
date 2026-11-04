@@ -53,8 +53,8 @@ void main() {
     vec3 c=eyePosition();
     vec3 delta=worldAt(TexCoord,texture(DepthTexture,TexCoord).r)-c;
     float s=min(length(delta),768.0);vec3 w=delta/max(length(delta),.00001);
-    vec4 positions[4]=vec4[4](FogLightPosition0,FogLightPosition1,FogLightPosition2,FogLightPosition3);
-    vec4 colors[4]=vec4[4](FogLightColor0,FogLightColor1,FogLightColor2,FogLightColor3);
+    vec4 positions[5]=vec4[5](FogLightPosition0,FogLightPosition1,FogLightPosition2,FogLightPosition3,FogLightPosition4);
+    vec4 colors[5]=vec4[5](FogLightColor0,FogLightColor1,FogLightColor2,FogLightColor3,FogLightColor4);
     float jitter=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
     vec3 fog=vec3(0.0);float T=1.0,tau=0.0;
     // Fixed eight-unit strata. The final partial interval grows continuously:
@@ -68,7 +68,7 @@ void main() {
         float optical=dtau+2.0*((tau+dtau)*(tau+dtau)-tau*tau);
         float opacity=1.0-exp(-optical);tau+=dtau;
         vec3 source=FogColor;
-        for(int l=0;l<4;++l){
+        for(int l=0;l<5;++l){
             vec4 lamp=positions[l];if(lamp.w<=2.0)continue;
             vec3 fromLamp=p-lamp.xyz;float distance=length(fromLamp);
             float r=distance/lamp.w;if(r>=1.0)continue;
@@ -77,6 +77,7 @@ void main() {
             float mu=dot(fromLamp,-w)/sqrt(distance*distance+144.0),g=.55;
             float phase=(1.0-g*g)/(12.5663706*pow(1.0+g*g-2.0*g*mu,1.5));
             float attenuation=pow(1.0-r*r,2.0);
+            if(l==4) attenuation*=smoothstep(FogPlayerDirection.w,FogPlayerInner,dot(fromLamp/max(distance,.00001),FogPlayerDirection.xyz));
             source+=FogScatter*phase*attenuation*colors[l].rgb*visibility(p,lamp,colors[l].w,l);
         }
         fog+=T*opacity*source;T*=1.0-opacity;

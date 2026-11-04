@@ -801,6 +801,8 @@ struct ShadowMapUniforms
 	int ActorCasterCount;
 	float Padding1;
 	float ModelShadowRows[4] = {-1, -1, -1, -1};
+	float PlayerShadowRow = -1;
+	float ShadowPadding[3] = {};
 
 	static std::vector<UniformFieldDesc> Desc()
 	{
@@ -811,6 +813,7 @@ struct ShadowMapUniforms
 			{ "ActorCasterCount", UniformType::Int, offsetof(ShadowMapUniforms, ActorCasterCount) },
 			{ "Padding1", UniformType::Float, offsetof(ShadowMapUniforms, Padding1) },
 			{ "ModelShadowRows", UniformType::Vec4, offsetof(ShadowMapUniforms, ModelShadowRows) },
+			{ "PlayerShadowRow", UniformType::Float, offsetof(ShadowMapUniforms, PlayerShadowRow) },
 		};
 	}
 };

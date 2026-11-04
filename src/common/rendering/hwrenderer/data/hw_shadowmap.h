@@ -108,18 +108,20 @@ public:
 		return mCasters.Size() / 4;
 	}
 
-	// Four nearest eligible practical point lights, in Doom XYZ. Color.w is
+	// Four room practicals plus one persistent player light, in Doom XYZ. Color.w is
 	// the exact polar-map row; radii/colors come from the live scene lights.
-	float FogPositions[4][4] = {};
-	float FogColors[4][4] = {};
-	float FogDistances[4] = {};
+	float FogPositions[5][4] = {};
+	float FogColors[5][4] = {};
+	float FogDistances[5] = {};
 	const void *FogSources[4] = {};
-	float FogWeights[4] = {};
+	float FogWeights[5] = {};
+	float FogPlayerDirection[4] = {}; // Doom XYZ, outer cone cosine
+	float FogPlayerInner = 1;
 	double FogLastTime = -1;
 	const void *FogLevel = nullptr;
 	void ClearFogLights()
 	{
-		for (int i = 0; i < 4; ++i)
+		for (int i = 0; i < 5; ++i)
 		{
 			FogDistances[i] = 1.e30f;
 			for (int j = 0; j < 4; ++j) FogPositions[i][j] = FogColors[i][j] = 0;

@@ -492,7 +492,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	fp_comb << "$placeholder$\n" << defines << i_data.GetChars();
 	if (mHasModelShadows)
 	{
-		fp_comb << "uniform int ModelShadowEnabled;\nuniform sampler2D ModelShadowAtlas;\nuniform vec4 ModelShadowPositions[4];\nuniform vec4 ModelShadowRows;\nuniform vec4 ModelShadowWeights;\n";
+		fp_comb << "uniform int ModelShadowEnabled;\nuniform sampler2D ModelShadowAtlas;\nuniform vec4 ModelShadowPositions[5];\nuniform float ModelShadowRows[5];\nuniform float ModelShadowWeights[5];\n";
 		fp_comb << GetStringFromLump(fileSystem.CheckNumForFullName("shaders/glsl/modelshadow_sample.glsl"));
 	}
 
@@ -507,7 +507,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 {
     if(ModelShadowEnabled==0) return 1.0;
     float row=abs(lightcolorA)-1.0;
-    for(int i=0;i<4;++i) if(ModelShadowPositions[i].w>0.0 && abs(ModelShadowRows[i]-row)<.1)
+    for(int i=0;i<5;++i) if(ModelShadowPositions[i].w>0.0 && abs(ModelShadowRows[i]-row)<.1)
         return mix(1.0, sampleModelShadow(ModelShadowAtlas,pixelpos.xyz-lightpos.xyz,i), ModelShadowWeights[i]);
     return 1.0;
 }
@@ -856,11 +856,11 @@ bool FShader::Bind()
 	if (mModelShadowEnabled >= 0 && ready && mModelShadowVersion != GLRenderer->mModelShadowMap->Version)
 	{
 		mModelShadowVersion = GLRenderer->mModelShadowMap->Version;
-		glUniform4fv(mModelShadowPositions, 4, &screen->mShadowMap.FogPositions[0][0]);
-		float rows[4];
-		for (int i = 0; i < 4; ++i) rows[i] = screen->mShadowMap.FogColors[i][3];
-		glUniform4fv(mModelShadowRows, 1, rows);
-		glUniform4fv(mModelShadowWeights, 1, screen->mShadowMap.FogWeights);
+		glUniform4fv(mModelShadowPositions, 5, &screen->mShadowMap.FogPositions[0][0]);
+		float rows[5];
+		for (int i = 0; i < 5; ++i) rows[i] = screen->mShadowMap.FogColors[i][3];
+		glUniform1fv(mModelShadowRows, 5, rows);
+		glUniform1fv(mModelShadowWeights, 5, screen->mShadowMap.FogWeights);
 		GLint active;
 		glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
 		GLRenderer->mModelShadowMap->BindTexture(18);

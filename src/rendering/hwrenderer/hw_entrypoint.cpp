@@ -206,6 +206,8 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 	double dt = sm->FogLastTime < 0 ? 1.0/60.0 : std::max(0.0, std::min(.05, fogTime-sm->FogLastTime));
 	sm->FogLastTime = fogTime;
 	sm->ClearFogLights();
+	sm->FogWeights[4] = 0;
+	sm->FogPlayerDirection[3] = -1;
 
 	// Todo: this should go through the blockmap in a spiral pattern around the player so that closer lights are preferred.
 	for (auto light = Level->lights; light; light = light->next)
@@ -221,7 +223,24 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 			sm->SetLight(lightindex, (float)light->X(), (float)light->Y(), (float)light->Z(), light->GetRadius());
 			// Spot and subtractive lights need different scattering contracts.
 			// Exclude carried lights and restricted lights from room fog.
-			if (camera && light->GetRadius() > 2.f && !light->IsSpot() && !light->IsSubtractive() &&
+			// Explicit actor contract: standalone lamp, owned by the active camera.
+			// Slot four never enters the room ranking, even across room handoffs.
+			bool playerLamp = light->target && light->target->GetClass()->TypeName == FName("NRPlayerLamp") && light->target->master == camera;
+			if (playerLamp && light->GetRed()+light->GetGreen()+light->GetBlue()>0)
+			{
+				float intensity = float(light->GetLightDefIntensity()) / 255.f;
+				sm->FogPositions[4][0]=float(light->X()); sm->FogPositions[4][1]=float(light->Y());
+				sm->FogPositions[4][2]=float(light->Z()); sm->FogPositions[4][3]=light->GetRadius();
+				sm->FogColors[4][0]=light->GetRed()*intensity; sm->FogColors[4][1]=light->GetGreen()*intensity;
+				sm->FogColors[4][2]=light->GetBlue()*intensity; sm->FogColors[4][3]=float(lightindex);
+				sm->FogWeights[4]=1;
+				sm->FogPlayerDirection[0]=float(light->Yaw.Cos()*light->Pitch.Cos());
+				sm->FogPlayerDirection[1]=float(light->Yaw.Sin()*light->Pitch.Cos());
+				sm->FogPlayerDirection[2]=float(-light->Pitch.Sin());
+				sm->FogPlayerDirection[3]=float(light->pSpotOuterAngle->Cos());
+				sm->FogPlayerInner=float(light->pSpotInnerAngle->Cos());
+			}
+			if (!playerLamp && camera && light->GetRadius() > 2.f && !light->IsSpot() && !light->IsSubtractive() &&
 				!light->DontLightMap() && !light->DontLightOthers() && !light->owned)
 			{
 				FogCandidate c = {};

@@ -21,12 +21,14 @@
 // Off by default. Unsupported meshes and lights retain circle fallback.
 CVAR(Bool, gl_light_shadowmap_models, false, CVAR_ARCHIVE)
 CVAR(Bool, gl_light_shadowmap_models_debug, false, 0)
+// Diagnostic ablation: preserve room shadows while isolating the player source.
+CVAR(Bool, gl_playerlamp_modelshadow, true, 0)
 
 CCMD(modelshadowstats)
 {
 	auto &sm = screen->mShadowMap;
 	Printf(PRINT_NONOTIFY, "MODEL_SHADOW ready=%d draws=%d triangles=%d\n", sm.ModelDepthReady, sm.ModelDepthDraws, sm.ModelDepthTriangles);
-	for (int i = 0; i < 4; ++i)
+	for (int i = 0; i < 5; ++i)
 		Printf(PRINT_NONOTIFY, "MODEL_SHADOW light=%d xyz=(%.2f,%.2f,%.2f) radius=%.2f row=%.0f\n", i,
 			sm.FogPositions[i][0], sm.FogPositions[i][1], sm.FogPositions[i][2], sm.FogPositions[i][3], sm.FogColors[i][3]);
 }
@@ -89,14 +91,14 @@ void FGLModelShadowMap::Initialize()
 	glGenVertexArrays(1, &VAO);
 	glGenTextures(1, &Texture);
 	glBindTexture(GL_TEXTURE_2D, Texture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, FaceSize*6, FaceSize*4, 0, GL_RED, GL_FLOAT, nullptr);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, FaceSize*6, FaceSize*5, 0, GL_RED, GL_FLOAT, nullptr);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	glGenRenderbuffers(1, &Depth);
 	glBindRenderbuffer(GL_RENDERBUFFER, Depth);
-	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, FaceSize*6, FaceSize*4);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, FaceSize*6, FaceSize*5);
 	glGenFramebuffers(1, &Framebuffer);
 	glBindFramebuffer(GL_FRAMEBUFFER, Framebuffer);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Texture, 0);
@@ -117,11 +119,11 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 	sm.ModelDepthDraws = sm.ModelDepthTriangles = 0;
 	if (!gl_light_shadowmap_models) { sm.ModelCasters.Clear(); return; }
 	bool hasLight = false;
-	for (int i = 0; i < 4; ++i) hasLight |= sm.FogPositions[i][3] > .25f;
+	for (int i = 0; i < 5; ++i) hasLight |= sm.FogPositions[i][3] > .25f;
 	if (!hasLight) { sm.ModelCasters.Clear(); return; }
 
 	// Bone uploads require a mapped buffer, just as in the scene draw pass.
-	// Record once before the face loops, avoiding 24 evaluations per actor.
+	// Record once before the face loops, avoiding 30 evaluations per actor.
 	Draws.Clear();
 	screen->mBones->Map();
 	for (auto actor : sm.ModelCasters)
@@ -146,7 +148,7 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 	{
 		reportedDraws = sm.ModelDepthDraws;
 		Printf(PRINT_LOG, "MODEL_SHADOW submitted draws=%d triangles=%d\n", sm.ModelDepthDraws, sm.ModelDepthTriangles);
-		for (int i = 0; i < 4; ++i)
+		for (int i = 0; i < 5; ++i)
 			Printf(PRINT_LOG, "MODEL_SHADOW slot=%d xyz=%.3f,%.3f,%.3f radius=%.3f\n", i,
 				sm.FogPositions[i][0],sm.FogPositions[i][1],sm.FogPositions[i][2],sm.FogPositions[i][3]);
 		if (Draws.Size())
@@ -217,8 +219,9 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 	static_cast<GLDataBuffer *>(screen->mBones->GetBuffer())->BindBase();
 	auto uniform = [this](const char *name) { return glGetUniformLocation(Shader->Handle(), name); };
 	int calls = 0;
-	for (int l = 0; l < 4; ++l)
+	for (int l = 0; l < 5; ++l)
 	{
+		if (l == 4 && !gl_playerlamp_modelshadow) continue;
 		auto light = sm.FogPositions[l];
 		if (light[3] <= .25f) continue;
 		glUniform3f(uniform("LightPosition"), light[0], light[2], light[1]);
@@ -262,7 +265,7 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 		// Explicit diagnostic only: prove actual depth writes, without a
 		// permanent GPU readback stall in the gameplay path.
 		TArray<float> depth;
-		depth.Resize(FaceSize*6*FaceSize*4);
+		depth.Resize(FaceSize*6*FaceSize*5);
 		GLint pack, alignment, rowLength, skipRows, skipPixels;
 		glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
 		glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);

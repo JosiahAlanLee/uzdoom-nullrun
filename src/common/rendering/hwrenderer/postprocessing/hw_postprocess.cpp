@@ -1035,12 +1035,16 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 		AddUniformField(offset, "DepthViewport", UniformType::Vec4, sizeof(float) * 4);
 		AddUniformField(offset, "DepthInverseViewProjection", UniformType::Mat4, sizeof(float) * 16, 16);
 	}
-	if (Desc->FogLayer) for (int i = 0; i < 4; ++i)
+	if (Desc->FogLayer) for (int i = 0; i < 5; ++i)
 	{
 		AddUniformField(offset, FStringf("FogLightPosition%d", i), UniformType::Vec4, 16);
 		AddUniformField(offset, FStringf("FogLightColor%d", i), UniformType::Vec4, 16);
 	}
-	if (Desc->FogLayer) AddUniformField(offset, "FogModelShadows", UniformType::Int, sizeof(int));
+	if (Desc->FogLayer) {
+        AddUniformField(offset, "FogPlayerDirection", UniformType::Vec4, 16);
+        AddUniformField(offset, "FogPlayerInner", UniformType::Float, sizeof(float));
+        AddUniformField(offset, "FogModelShadows", UniformType::Int, sizeof(int));
+    }
 	UniformStructSize = ((int)offset + 15) / 16 * 16;
 
 	// Build the input textures
@@ -1086,7 +1090,7 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 		uniformTextures += R"(
 float FogModelVisibility(vec3 doomPosition, int lightSlot) {
     if(FogModelShadows==0) return 1.0;
-    vec4 p[4]=vec4[4](FogLightPosition0,FogLightPosition1,FogLightPosition2,FogLightPosition3);
+    vec4 p[5]=vec4[5](FogLightPosition0,FogLightPosition1,FogLightPosition2,FogLightPosition3,FogLightPosition4);
     return sampleModelShadow(FogModelShadowMap,(doomPosition-p[lightSlot].xyz).xzy,lightSlot);
 }
 )";
@@ -1329,10 +1333,12 @@ void PPCustomShaderInstance::SetUniforms(PPRenderState *renderstate)
 	}
 	if (Desc->FogLayer)
 	{
+		memcpy(&uniforms[FieldOffset["FogPlayerDirection"]], screen->mShadowMap.FogPlayerDirection, 16);
+		memcpy(&uniforms[FieldOffset["FogPlayerInner"]], &screen->mShadowMap.FogPlayerInner, sizeof(float));
 		int ready = screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady && !screen->IsVulkan();
 		memcpy(&uniforms[FieldOffset["FogModelShadows"]], &ready, sizeof(ready));
 	}
-	if (Desc->FogLayer) for (int i = 0; i < 4; ++i)
+	if (Desc->FogLayer) for (int i = 0; i < 5; ++i)
 	{
 		float zero[4] = {};
 		auto &sm = screen->mShadowMap;
