@@ -3,13 +3,14 @@
 `snd_occlusion` defaults false. With it off, there are no acoustic floods,
 traces, filter allocations or filter updates (only the feature guards). EFX and
 `snd_efx` must be available. Music, UI and nonspatial/ATTN_NONE audio bypass it.
+`snd_occlusion_strength` defaults .4, clamped 0..1; 1 is stronger transmission loss.
 This changes the audible mix only, never LastHeard, noise alerts or gameplay AI.
 
 Enabled: one listener-sector Dijkstra flood every four simulation tics is shared
 across voices, bounded at 2048 visits/32768 boundary inspections. Two-sided
 boundaries cost .015; a closed aperture adds 1.1, diminishing quadratically to
 zero at a 64-unit opening. ML_SOUNDBLOCK adds .75. A per-voice geometry-only trace
-adds mild corner loss to indirect open routes. Costs cap at 1.7. Source traces
+adds mild corner loss to indirect open routes. Costs cap at 1.7 before the strength multiplier. Source traces
 refresh about every four tics; gain=exp(-cost), gainHF=exp(-3*cost), eased with a
 160ms exponential time constant on existing sounds. New sounds start with the
 current transmission before playback. Separate direct and wet filters preserve

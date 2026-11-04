@@ -918,6 +918,7 @@ OpenALSoundRenderer::OpenALSoundRenderer()
 #undef LOAD_FUNC
 
 CVAR(Bool, snd_occlusion, false, CVAR_ARCHIVE)
+CVAR(Float, snd_occlusion_strength, .4f, CVAR_ARCHIVE)
 CVAR(Bool, snd_occlusion_debug, false, 0)
 
 OpenALSoundRenderer::~OpenALSoundRenderer()
@@ -1750,7 +1751,7 @@ void OpenALSoundRenderer::ApplyOcclusion(ALuint source, const FVector3& pos, boo
  double costMicros=0;
  if (queried)
  {
-  state.Target=soundEngine->GetOcclusion(pos); state.Queried=now;
+  state.Target=soundEngine->GetOcclusion(pos)*clamp(float(snd_occlusion_strength),0.f,1.f); state.Queried=now;
   if (snd_occlusion_debug) costMicros=1.e6*(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()-now);
  }
  if (initial) state.Amount=state.Target;
