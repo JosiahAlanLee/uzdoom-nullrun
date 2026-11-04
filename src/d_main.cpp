@@ -23,6 +23,7 @@
 
 // HEADER FILES ------------------------------------------------------------
 
+#include "nr_bus.h"
 #include "c_cvars.h"
 #include "i_net.h"
 #include "i_soundinternal.h"
@@ -1591,6 +1592,8 @@ void D_DoomLoop ()
 			}
 			I_SetFrameTime();
 
+			NRClock::Tick();
+			NR_OSC_Poll();
 			TryRunTics (); // will run at least one tic
 			// Update display, next frame, with current state.
 			I_StartTic ();
@@ -4324,7 +4327,8 @@ static int D_DoomMain_Internal (void)
 			debugServer->Listen(debug_port);
 		}
 
-		D_DoomLoop ();		// this only returns if a 'restart' CCMD is given.
+		D_DoomLoop ();
+		NR_OSC_Shutdown();		// this only returns if a 'restart' CCMD is given.
 		//
 		// Clean up after a restart
 		//
@@ -4424,6 +4428,7 @@ int GameMain()
 
 void D_Cleanup()
 {
+	NR_OSC_Shutdown();
 	if (debugServer)
 	{
 		debugServer->Stop();

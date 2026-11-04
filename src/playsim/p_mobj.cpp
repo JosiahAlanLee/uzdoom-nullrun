@@ -27,6 +27,7 @@
 
 // HEADER FILES ------------------------------------------------------------
 
+#include "nr_bus.h"
 #include <float.h>
 
 #include "a_dynlight.h"
@@ -948,6 +949,7 @@ bool AActor::SetState (FState *newstate, bool nofunction)
 		newstate = newstate->GetNextState();
 	} while (tics == 0);
 
+	if (state != oldstate) NR_OSC_State(this);
 	if (GetInfo()->LightAssociations.Size() || (state && state->Light > 0) || (oldstate && oldstate->Light > 0))
 	{
 		flags8 |= MF8_RECREATELIGHTS;
