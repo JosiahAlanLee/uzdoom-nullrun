@@ -4,6 +4,7 @@
 #include <cmath>
 #include <climits>
 namespace NRClock {
+double BendForError(double error) { return std::clamp(NRCLOCK_KP*error,-NRCLOCK_MAX_BEND,NRCLOCK_MAX_BEND); }
 double Clock::InternalRate() const { return std::clamp(std::isfinite(internalTempo)?internalTempo:120.,NRCLOCK_MIN_TEMPO,NRCLOCK_MAX_TEMPO)/60.; }
 double Clock::Beat(double t) const { return running?anchorBeat+(t-anchorMs)*nominalRate*(1+bend)/1000.:stoppedBeat; }
 double Clock::Seconds(double t) const { return secAnchor+(running?(t-secMs)/1000.:0); }
@@ -50,7 +51,7 @@ const char* Clock::FeedBeat(double t,double b)
     if(error > NRCLOCK_WINDOW)return "out-of-window";
     if(std::abs(error) >= NRCLOCK_DUP_EPS)
     {
-        Rebase(t); bend=std::clamp(NRCLOCK_KP*error,-NRCLOCK_MAX_BEND,NRCLOCK_MAX_BEND); running=true;
+        Rebase(t); bend=BendForError(error); running=true;
     }
     extBeat=b; lastExtMs=t; return nullptr;
 }

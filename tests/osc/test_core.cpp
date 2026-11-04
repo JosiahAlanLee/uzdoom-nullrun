@@ -102,6 +102,7 @@ int main() {
     auto maxPacket=pack((std::string("/")+std::string(254,'x')).c_str(),"s");
     NR_OSC_Message boundary;assert(NR_OSC_ParsePacket(maxPacket.data(),maxPacket.size(),boundary)==NRParseResult::Ok);
     printf("Malformed corpus: accepted %u rejected %u (all categories exact)\n",accepted,rejected);assert(!accepted);
+    assert(NRClock::BendForError(1)==.03 && NRClock::BendForError(-1)==-.03);
     NRClock::Clock c;
     auto check=[&](int v,double t,double b,double tempo,bool ext=true,bool run=true){auto s=c.Read(t);if(std::abs(s.beat-b)>1e-9 || std::abs(s.tempo-tempo)>1e-9 || s.external!=ext || s.running!=run){printf("V%d got beat %.12f tempo %.12f external %d running %d\n",v,s.beat,s.tempo,s.external,s.running);std::abort();}};
     c.Tick(0);check(0,0,0,120,false);

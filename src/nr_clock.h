@@ -4,6 +4,8 @@ constexpr double NRCLOCK_MIN_TEMPO=20, NRCLOCK_MAX_TEMPO=400, NRCLOCK_MAX_BEND=.
 constexpr double NRCLOCK_KP=.05, NRCLOCK_WINDOW=.5, NRCLOCK_DUP_EPS=.001;
 constexpr double NRCLOCK_EXTERNAL_TIMEOUT_MS=2000, NRCLOCK_BEAT_MAX=16777216;
 namespace NRClock {
+// Proportional bend, independently testable beyond the accepted anchor window.
+double BendForError(double error);
 // The pure core takes a sampled time and cvar inputs explicitly; the engine adapter
 // samples I_msTimeF once per operation. Tests exercise the identical core.
 struct Snapshot { double beat, phase, barBeat, tempo, seconds; int bar, bpb; bool running, external; };
