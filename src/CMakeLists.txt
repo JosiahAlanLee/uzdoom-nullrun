@@ -1283,6 +1283,11 @@ set( GAME_NONPCH_SOURCES ${GAME_SOURCES} )
 list( REMOVE_ITEM GAME_NONPCH_SOURCES ${PCH_SOURCES} )
 
 add_executable( zdoom MACOSX_BUNDLE ${GAME_SOURCES} )
+# Explicit test-only cvars exercise OSC flag gates absent from the four stock cvars.
+option(NR_OSC_TEST_CVARS "Compile OSC integration-test cvars (never ship)" OFF)
+if(NR_OSC_TEST_CVARS)
+    target_sources(zdoom PRIVATE ../tests/osc/engine_cvars.cpp)
+endif()
 
 target_include_directories( zdoom PRIVATE ${CMAKE_BINARY_DIR} )
 

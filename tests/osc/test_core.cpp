@@ -7,6 +7,7 @@
 #include <cstring>
 #include <vector>
 #include <limits>
+#include <string>
 #include <cstdlib>
 #include <new>
 static size_t allocations=0;
@@ -26,10 +27,40 @@ int main() {
     assert(NR_OSC_ParsePacket(RawE9,sizeof(RawE9),raw)==NRParseResult::Padding);
     assert(NR_OSC_ParsePacket(RawE21,sizeof(RawE21),raw)==NRParseResult::Typetag);
     assert(NR_OSC_ParsePacket(RawE24,sizeof(RawE24),raw)==NRParseResult::Typetag);
+    const char* addresses[]={"/nr/hello","/nr/subscribe","/nr/unsubscribe","/nr/status","/nr/clock/tempo","/nr/clock/beat","/nr/clock/phase","/nr/clock/seek","/nr/clock/bar","/nr/clock/transport","/nr/clock/transport","/nr/clock/beatsperbar","/nr/cvar/sv_gravity","/nr/cvar/nr_clock_beatsperbar","/nr/cvar/mymod.hello","/nr/event/flashlight","/nr/hello_ack","/nr/status","/nr/game/map_load","/nr/game/kill","/nr/game/player_damage","/nr/game/player_died","/nr/game/state","/nr/game/room_enter","/nr/script/pulse"};
+    const char* types[]={"","","","","f","f","f","f","i","i","s","i","f","i","s","iii","iis","iiiiiiiff","sii","si","iisi","i","sis","ii","iii"};
     for(auto fixture:fixtures) {
         NR_OSC_Message m; auto r=NR_OSC_ParsePacket(fixture.p,fixture.n,m);
         if(r!=NRParseResult::Ok) { printf("E%u parse %d\n",positive+1,int(r));return 1; }
-        uint8_t out[2048];auto n=NR_OSC_Encode(m,out,sizeof(out));
+        NR_OSC_Message expected;expected.address=addresses[positive];strcpy(expected.tags,types[positive]);expected.nargs=int(strlen(expected.tags));
+        switch(positive+1) {
+        case 5:expected.f[0]=120;break;
+        case 6:expected.f[0]=32;break;
+        case 7:expected.f[0]=.25;break;
+        case 8:expected.f[0]=64;break;
+        case 9:expected.i[0]=5;break;
+        case 11:expected.s[0]="stop";break;
+        case 12:expected.i[0]=4;break;
+        case 13:expected.f[0]=800;break;
+        case 14:expected.i[0]=3;break;
+        case 15:expected.s[0]="hi";break;
+        case 16:expected.i[0]=1;expected.i[1]=200;break;
+        case 17:expected.i[0]=2;expected.i[1]=0x12345678;expected.s[2]="UZDoom 5.0.3";break;
+        case 18:expected.i[0]=10;expected.i[1]=3;expected.i[3]=2;expected.i[4]=1;expected.i[5]=4;expected.i[6]=3;expected.f[7]=100.5;expected.f[8]=120;break;
+        case 19:expected.s[0]="MAP01";expected.i[1]=0x12345678;expected.i[2]=1;break;
+        case 20:expected.s[0]="Zombieman";expected.i[1]=3;break;
+        case 21:expected.i[1]=25;expected.s[2]="fire";expected.i[3]=85;break;
+        case 23:expected.s[0]="DoomImp";expected.i[1]=7;expected.s[2]="See";break;
+        case 24:expected.i[1]=321;break;
+        case 25:expected.i[0]=1;expected.i[1]=2;expected.i[2]=3;break;
+        }
+        assert(!strcmp(m.address,expected.address) && !strcmp(m.tags,expected.tags) && m.nargs==expected.nargs);
+        for(int k=0;k<m.nargs;++k) {
+            if(m.tags[k]=='i')assert(m.i[k]==expected.i[k]);
+            if(m.tags[k]=='f')assert(m.f[k]==expected.f[k]);
+            if(m.tags[k]=='s')assert(!strcmp(m.s[k],expected.s[k]));
+        }
+        uint8_t out[2048];auto n=NR_OSC_Encode(expected,out,sizeof(out));
         assert(n==fixture.n && !memcmp(out,fixture.p,n));++positive;
     }
     NR_OSC_Message big; big.address="/nr/script/x"; big.nargs=1;big.tags[0]='s';char huge[301];memset(huge,'x',300);huge[300]=0;big.s[0]=huge;
@@ -53,7 +84,7 @@ int main() {
         case 12:b={'#','b','u','n','d','l','e',0};b.insert(b.end(),k,0);expected=NRParseResult::Bundle;break;
         case 13:b={'#','f','o','o',0};expected=NRParseResult::Address;break;
         case 14:case 25:b=pack("/nr/event/x","i");b[13]=c==24?'b':"TFNIhtdcrm[]'\"b"[k%15];expected=NRParseResult::UnsupportedType;break;
-        case 15:b=pack("/nr/event/x","f");b[16]=k%2?0xff:0x7f;b[17]=k%3?0x80:0xc0;b[18]=b[19]=0;expected=NRParseResult::Nonfinite;break;
+        case 15:b=pack("/nr/event/x","f");{uint32_t bits[]={0x7f800000,0xff800000,0x7fc00000,0x7f800001};auto v=bits[k%4];b[16]=v>>24;b[17]=v>>16;b[18]=v>>8;b[19]=v;}expected=NRParseResult::Nonfinite;break;
         case 16:if(k==9)b.resize(4);expected=k==9?NRParseResult::Address:NRParseResult::Empty;break;
         case 17:b=pack("/nr/event/x","s");if(k%2){b[1]=1+k%31;expected=NRParseResult::Address;}else {b[16]=128+k;expected=NRParseResult::String;}break;
         case 18:b.assign(256+k,'x');b[0]='/';b.push_back(0);while(b.size()%4)b.push_back(0);b.insert(b.end(),{',',0,0,0});expected=NRParseResult::Address;break;
@@ -64,10 +95,12 @@ int main() {
         case 23:if(k%2){b=pack("/nr/event/x","ii");b.insert(b.end(),4,0);expected=NRParseResult::TrailingBytes;}else {b=pack("/nr/event/x","iii");b.resize(b.size()-4);}break;
         case 24:b=pack("/nr/hello");{auto other=b;b.insert(b.end(),other.begin(),other.end());}expected=NRParseResult::TrailingBytes;break;
         }
-        NR_OSC_Message m;auto r=NR_OSC_ParsePacket(b.data(),b.size(),m);accepted+=r==NRParseResult::Ok;rejected+=r!=NRParseResult::Ok;
+        NR_OSC_Message m;m.address="old";m.nargs=12;auto r=NR_OSC_ParsePacket(b.data(),b.size(),m);accepted+=r==NRParseResult::Ok;rejected+=r!=NRParseResult::Ok;
         if(r!=expected){printf("category %d item %d: got %d expected %d\n",c+1,k,int(r),int(expected));return 1;}
         assert(!m.address && !m.nargs);
     }
+    auto maxPacket=pack((std::string("/")+std::string(254,'x')).c_str(),"s");
+    NR_OSC_Message boundary;assert(NR_OSC_ParsePacket(maxPacket.data(),maxPacket.size(),boundary)==NRParseResult::Ok);
     printf("Malformed corpus: accepted %u rejected %u (all categories exact)\n",accepted,rejected);assert(!accepted);
     NRClock::Clock c;
     auto check=[&](int v,double t,double b,double tempo,bool ext=true,bool run=true){auto s=c.Read(t);if(std::abs(s.beat-b)>1e-9 || std::abs(s.tempo-tempo)>1e-9 || s.external!=ext || s.running!=run){printf("V%d got beat %.12f tempo %.12f external %d running %d\n",v,s.beat,s.tempo,s.external,s.running);std::abort();}};
@@ -120,6 +153,10 @@ int main() {
     }
     assert(!backwards && allocations==allocBefore);
     printf("Random clock invariants: 100000 steps, backward steps %u, allocations %zu\n",backwards,allocations-allocBefore);
+    NRClock::Clock nanClock;nanClock.internalTempo=NAN;nanClock.Tick(0);assert(nanClock.Read(0).tempo==120);
+    const char* tracePath=std::getenv("NR_OSC_TEST_TRACE");
+    FILE* traceFile=tracePath?std::fopen(tracePath,"w"):nullptr;
+    if(traceFile)std::fprintf(traceFile,"frame,time_ms,beat,phase,tempo,external\n");
     NRClock::Clock trace;trace.Tick(0);double previous=0;
     for(int frame=0;frame<300;++frame) {
         double now=frame*1000./60.;trace.Tick(now);
@@ -129,8 +166,10 @@ int main() {
         if(frame==150)trace.FeedTransport(now,false);
         if(frame==200)trace.FeedTransport(now,true);
         if(frame==250)trace.FeedBeat(now,50);
-        double b=trace.Read(now).beat;assert(b>=previous);previous=b;
+        auto snapshot=trace.Read(now);double b=snapshot.beat;assert(b>=previous);previous=b;
+        if(traceFile)std::fprintf(traceFile,"%d,%.12f,%.12f,%.12f,%.12f,%d\n",frame,now,b,snapshot.phase,snapshot.tempo,snapshot.external);
     }
+    if(traceFile)std::fclose(traceFile);
     assert(NR_OSC_ValidName("mymod.hello") && !NR_OSC_ValidName("a..b") && !NR_OSC_ValidName("a.") && !NR_OSC_ValidName("a/b"));
     puts("300-frame clock trace: 0 backward steps; name boundaries pass");
     NRBounds::Ring ring;unsigned drop=0;

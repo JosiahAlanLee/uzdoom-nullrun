@@ -46,6 +46,8 @@ namespace {
 NRSocket sock=Invalid;
 sockaddr_in sender{};
 bool haveSender=false;
+// Once a hard drain bound is hit, finish discarding that backlog in later frames.
+bool drainPending=false;
 double nextOpen=0;
 uint64_t accepted=0,rejected=0,droppedIn=0,droppedOut=0;
 int peakKernel=0,session=0;
@@ -226,7 +228,7 @@ void openSocket() {
 }
 }
 CUSTOM_CVAR(Int,nr_osc_port,0,0) { NR_OSC_Shutdown(); }
-void NR_OSC_Shutdown() {if(sock!=Invalid)closeSocket(sock);sock=Invalid;haveSender=false;queue.clear();nextOpen=0;}
+void NR_OSC_Shutdown() {if(sock!=Invalid)closeSocket(sock);sock=Invalid;haveSender=false;drainPending=false;queue.clear();nextOpen=0;}
 void NR_OSC_Poll() {
     int port=nr_osc_port;
     if(!port)return;
@@ -238,8 +240,9 @@ void NR_OSC_Poll() {
 #else
     int pending=0;if(ioctl(sock,FIONREAD,&pending)==0)peakKernel=std::max(peakKernel,pending);
 #endif
-    static uint8_t buf[NR_OSC_MAX_PACKET];unsigned packets=0,events=0,drained=0;
-    for(int reads=0;reads<NR_OSC_MAX_READS_PER_FRAME;++reads) {
+    static uint8_t buf[NR_OSC_MAX_PACKET];unsigned packets=drainPending?NR_OSC_MAX_PACKETS_PER_FRAME:0,events=0,drained=0;
+    int reads=0;
+    for(;reads<NR_OSC_MAX_READS_PER_FRAME;++reads) {
         sockaddr_in from{};
 #ifdef _WIN32
         int len=sizeof(from);int n=recvfrom(sock,reinterpret_cast<char*>(buf),sizeof(buf),0,reinterpret_cast<sockaddr*>(&from),&len);
@@ -248,14 +251,14 @@ void NR_OSC_Poll() {
 #endif
         if(n<0){int e=err();
 #ifdef _WIN32
-            if(e==WSAEWOULDBLOCK)break;
+            if(e==WSAEWOULDBLOCK){drainPending=false;break;}
             if(e==WSAEMSGSIZE)n=NR_OSC_MAX_PACKET+1;
             else if(e==WSAECONNRESET){++droppedIn;continue;}
 #else
-            if(e==EAGAIN || e==EWOULDBLOCK)break;
+            if(e==EAGAIN || e==EWOULDBLOCK){drainPending=false;break;}
             if(e==ECONNRESET || e==ECONNREFUSED){++droppedIn;continue;}
 #endif
-            else {socketError(e);NR_OSC_Shutdown();return;}
+            else {socketError(e);NR_OSC_Shutdown();nextOpen=I_msTimeF()+NR_OSC_SOCKET_RETRY_MS;return;}
         }
         if(packets++>=NR_OSC_MAX_PACKETS_PER_FRAME){++droppedIn;++drained;continue;}
         NR_OSC_Message m;auto r=NR_OSC_ParsePacket(buf,size_t(n),m);
@@ -269,6 +272,7 @@ void NR_OSC_Poll() {
         dispatch(m,true,dispatchMs);
         if(debugLine())Printf("NR_OSC: got %s (%d args)\n",m.address,m.nargs);
     }
+    if(reads==NR_OSC_MAX_READS_PER_FRAME)drainPending=true;
     if(drained && warn(28))Printf("NR_OSC: per-frame inbound packet cap reached; drained %u (total=%llu)\n",drained,(unsigned long long)warnings[28].total);
     for(int sent=0;queue.count && sent<NR_OSC_MAX_OUT_PER_FRAME;++sent) {
         Slot& s=queue.front();sockaddr_in dest;

@@ -15,9 +15,10 @@ No v1 source was copied.
 3. **§8.1/8.2 stopped client timeline:** freeze the reconstructed client counter
    while stopped; preserve its current value when transport refreshes lastExtMs.
    Otherwise keepalives change the inferred absolute phase. V0–V21 are unchanged.
-4. **§8.4 I5:** feeds bound anchors, but the internal clock can run indefinitely
+4. **§8.4 I5 / §6.2 counter representation:** feeds bound anchors, but the internal clock can run indefinitely
    beyond 2^24. GetBar saturates at INT_MAX before integer narrowing. Continuous
-   beat remains a double and does not wrap or silently start a new run.
+   beat remains a double and does not wrap or silently start a new run. Wire
+   counters likewise saturate at INT_MAX; internal counters remain uint64_t.
 5. **§1 source organization / §13 harness:** parser and clock arithmetic stay in
    nr_osc.cpp/nr_clock.cpp, independently compilable without engine mocks. Engine
    cvars, sockets, hooks and VM registration live in nr_bus.cpp/h. This tests the
