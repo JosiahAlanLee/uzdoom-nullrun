@@ -282,7 +282,7 @@ void NR_OSC_Poll() {
             if(e==EAGAIN || e==EWOULDBLOCK){drainPending=false;break;}
             if(e==ECONNRESET || e==ECONNREFUSED){++droppedIn;continue;}
 #endif
-            else {socketError(e);auto heldClock=clockCore;NR_OSC_Shutdown();clockCore=heldClock;NR_OSC_Enabled=true;nextOpen=I_msTimeF()+NR_OSC_SOCKET_RETRY_MS;return;}
+            else {socketError(e);auto heldClock=clockCore;NR_OSC_Shutdown();clockCore=heldClock;NR_OSC_Enabled=nr_osc_port>0 && nr_osc_port<=65535;nextOpen=I_msTimeF()+NR_OSC_SOCKET_RETRY_MS;return;}
         }
         if(packets++>=NR_OSC_MAX_PACKETS_PER_FRAME){++droppedIn;++drained;continue;}
         NR_OSC_Message m;auto r=NR_OSC_ParsePacket(buf,size_t(n),m);
@@ -294,6 +294,8 @@ void NR_OSC_Poll() {
         }
         ++events;++accepted;sender=from;haveSender=true;
         dispatch(m,true,dispatchMs);
+        // A trusted mod handler may change nr_osc_port during NetworkProcess.
+        if(sock==Invalid || !NR_OSC_Enabled)return;
         if(debugLine())Printf("NR_OSC: got %s (%d args)\n",m.address,m.nargs);
     }
     if(reads==NR_OSC_MAX_READS_PER_FRAME)drainPending=true;
@@ -394,6 +396,7 @@ void NR_OSC_Frame() {
     NRClock::Tick();
     NR_OSC_Poll();
     if(!NR_OSC_Enabled)return;
+    if(!clockCore.inited)syncClock();
     cachedClock=clockCore.Read(I_msTimeF());
     const auto& s=cachedClock;
     NRClock::ShaderSnapshot={{float(s.phase),float(s.barBeat),float(s.bar),float(s.tempo)},
