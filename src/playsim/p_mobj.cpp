@@ -40,7 +40,6 @@
 #include "cmdlib.h"
 #include "d_event.h"
 #include "d_net.h"
-#include "nr_osc.h"
 #include "d_player.h"
 #include "decallib.h"
 #include "doomdef.h"
@@ -119,7 +118,7 @@ FCRandom pr_spawncsmobj("SpawnClientsideActor");
 FRandom pr_bounce("Bounce");
 FRandom pr_spawnmissile("SpawnMissile");
 
-CUSTOM_CVAR (Float, sv_gravity, 800.f, CVAR_SERVERINFO|CVAR_NOSAVE|CVAR_NOINITCALL|CVAR_NROSC)
+CUSTOM_CVAR (Float, sv_gravity, 800.f, CVAR_SERVERINFO|CVAR_NOSAVE|CVAR_NOINITCALL)
 {
 	// test NAN and INF
 	if (((double)self != (double)self) || isinf((double)self))
@@ -953,11 +952,6 @@ bool AActor::SetState (FState *newstate, bool nofunction)
 	{
 		flags8 |= MF8_RECREATELIGHTS;
 		Level->flags3 |= LEVEL3_LIGHTCREATED;
-	}
-	if (state != oldstate)
-	{
-		// [NR] Outbound OSC: actor state change.
-		NR_OSC_StateChanged(this, state);
 	}
 	return true;
 }

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""NR OSC test sender/listener for the UZDoom Null Run fork.
+"""REVIEW ONLY: known broken sender; see ENGINE-9-10-REVIEW.md.
+
+NR OSC test sender/listener for the UZDoom Null Run fork.
 
 Stdlib only. Talks to the engine's /nr event bus (see docs/osc-event-bus.md).
 

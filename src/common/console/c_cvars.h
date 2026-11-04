@@ -69,7 +69,6 @@ enum
 
 	CVAR_SYSTEM_ONLY		= 1 << 21, // System-related cvar that should only ever be changed by the user
 	CVAR_HIDDEN				= 1 << 22, // Don't show in console tab complete
-	CVAR_NROSC				= 1 << 23, // may be set from the NR OSC event bus (/nr/cvar/<name>)
 };
 
 enum ECVarType

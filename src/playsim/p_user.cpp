@@ -31,7 +31,6 @@
 #include "a_keys.h"
 #include "a_morph.h"
 #include "actorinlines.h" // IWYU pragma: keep
-#include "nr_osc.h"
 #include "basics.h"
 #include "c_dispatch.h"
 #include "cmdlib.h"
@@ -1635,9 +1634,6 @@ void P_PlayerThink (player_t *player)
 	{
 		I_Error ("No player %td start\n", player - players + 1);
 	}
-
-	// [NR] Outbound OSC: emit /nr/game/room_enter when the sector changes.
-	NR_OSC_RoomEntered(player);
 
 	for (unsigned int i = 0u; i < 3u; ++i)
 	{

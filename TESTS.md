@@ -1,3 +1,9 @@
+> REVIEW STATUS (2026-11-03): DISABLED. The submitted implementation failed
+> cross-vendor safety review. These original procedures/contracts are retained
+> as review material, contain known errors, and are not runnable acceptance
+> instructions. No NR OSC/clock sources, hooks, native declarations or shader
+> uniform are registered in the engine. See ENGINE-9-10-REVIEW.md.
+
 # NR OSC event bus + beat clock: tests
 
 DeepSeek wrote this branch without running anything (house rule). Codex: build

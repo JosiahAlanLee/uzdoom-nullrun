@@ -80,8 +80,6 @@
 #include "i_soundinternal.h"
 #include "i_system.h"
 #include "i_time.h"
-#include "nr_clock.h"
-#include "nr_osc.h"
 #include "i_video.h"
 #include "m_argv.h"
 #include "m_cheat.h"
@@ -1592,9 +1590,6 @@ void D_DoomLoop ()
 				I_StartFrame ();
 			}
 			I_SetFrameTime();
-			// [NR] Beat clock upkeep and OSC event bus poll (once per frame).
-			NRClock::Tick();
-			NR_OSC_Poll();
 
 			TryRunTics (); // will run at least one tic
 			// Update display, next frame, with current state.

@@ -1,3 +1,4 @@
+// REVIEW ONLY: disabled; see ENGINE-9-10-REVIEW.md. Do not register or run.
 // NR OSC example handler.
 //
 // Drop this into a mod's zscript (it is NOT part of the engine build) and

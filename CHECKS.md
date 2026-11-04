@@ -1,3 +1,9 @@
+> REVIEW STATUS (2026-11-03): DISABLED. The submitted implementation failed
+> cross-vendor safety review. These original procedures/contracts are retained
+> as review material, contain known errors, and are not runnable acceptance
+> instructions. No NR OSC/clock sources, hooks, native declarations or shader
+> uniform are registered in the engine. See ENGINE-9-10-REVIEW.md.
+
 # NR OSC event bus + beat clock: verification and negative cases
 
 Commands for Codex (DeepSeek cannot run anything). Run after the TESTS.md

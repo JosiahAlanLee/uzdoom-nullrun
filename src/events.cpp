@@ -33,7 +33,6 @@
 #include "g_game.h"
 #include "info.h"
 #include "utf8.h"
-#include "nr_osc.h"
 
 EventManager staticEventManager;
 
@@ -667,10 +666,6 @@ void EventManager::WorldLoaded()
 		if (!handler->IsStatic() && savegamerestore) continue; // don't execute WorldLoaded for handlers loaded from the savegame.
 		handler->WorldLoaded();
 	}
-	// [NR] Outbound OSC: map load. Emitted from the level event manager
-	// only (the static manager is invoked through it as well).
-	if (this != &staticEventManager)
-		NR_OSC_MapLoaded(Level);
 }
 
 void EventManager::WorldUnloaded(const FString& nextmap)
@@ -703,8 +698,6 @@ void EventManager::WorldThingDied(AActor* actor, AActor* inflictor)
 	// don't call anything if actor was destroyed on PostBeginPlay/BeginPlay/whatever.
 	if (actor->ObjectFlags & OF_EuthanizeMe)
 		return;
-	if (this != &staticEventManager)
-		NR_OSC_ThingDied(actor, inflictor);
 
 	if (ShouldCallStatic(true)) staticEventManager.WorldThingDied(actor, inflictor);
 
@@ -805,8 +798,6 @@ void EventManager::WorldThingDamaged(AActor* actor, AActor* inflictor, AActor* s
 	if (actor->ObjectFlags & OF_EuthanizeMe)
 		return;
 
-	if (this != &staticEventManager)
-		NR_OSC_PlayerDamaged(actor, inflictor, damage, mod);
 	if (ShouldCallStatic(true)) staticEventManager.WorldThingDamaged(actor, inflictor, source, damage, mod, flags, angle);
 
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
@@ -913,8 +904,6 @@ void EventManager::PlayerRespawned(int num)
 void EventManager::PlayerDied(int num)
 {
 	if (ShouldCallStatic(true)) staticEventManager.PlayerDied(num);
-	if (this != &staticEventManager)
-		NR_OSC_PlayerDied(num);
 
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
 		handler->PlayerDied(num);

@@ -967,8 +967,6 @@ set (PCH_SOURCES
 	rendering/swrenderer/textures/warptexture.cpp
 	rendering/swrenderer/textures/swcanvastexture.cpp
 	events.cpp
-	nr_osc.cpp
-	nr_clock.cpp
 	widgets/aboutpage.cpp
 	widgets/errorwindow.cpp
 	widgets/launcherbanner.cpp

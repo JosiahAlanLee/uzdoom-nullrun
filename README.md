@@ -95,13 +95,10 @@ To build UZDoom from source, please see UZDoom's GitHub [wiki][gh_wiki] for a fu
 [badge_trans_games]: https://hosted.weblate.org/widget/doom-engine-games/svg-badge.svg
 [status_trans_games]: https://hosted.weblate.org/engage/doom-engine-games/
 
-## Null Run fork additions
+## Engine #9/#10 review material (disabled)
 
-- **OSC event bus and beat clock** (wishlist items 9+10): a built-in OSC
-  server/client on loopback UDP plus an external beat/transport clock that
-  is interpolated at render time and readable from ZScript (`NRClock`,
-  `NR_OSC`) and from the main scene shaders (`uNrClock` in the
-  ViewpointUBO). Disabled by default (`nr_osc_port 0`). See
-  [docs/osc-event-bus.md](docs/osc-event-bus.md) for the address space,
-  `TESTS.md` / `CHECKS.md` for the test procedure, and
-  `docs/nr_osc_sender.py` for a stdlib-only Python client.
+The proposed OSC event bus and transport clock are **not enabled or registered**
+in this build. Cross-vendor review found malformed-packet acceptance, broken OSC
+encoding, backward clock jumps and unsafe lighting examples. Sources and original
+procedures remain for repair and review; they are not a supported interface.
+See [ENGINE-9-10-REVIEW.md](ENGINE-9-10-REVIEW.md).

@@ -1,3 +1,4 @@
+// REVIEW ONLY: disabled; see ENGINE-9-10-REVIEW.md. Do not register or run.
 /*
 ** nr_clock.cpp
 **
