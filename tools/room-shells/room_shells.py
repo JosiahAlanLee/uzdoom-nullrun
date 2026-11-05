@@ -41,7 +41,7 @@ def asset(root,tid,seed,t):
  door=np.zeros(len(pts),bool)
  for s in t['sockets']:
   ang=math.radians(s['normal_deg']);n=np.array([math.cos(ang),math.sin(ang)]);d=xy-s['pos'];door|=(abs(d@n)<16)&(abs(d@np.array([-n[1],n[0]]))<s.get('width_u',128)/2-.96)&(pts[:,2]>s.get('floor_z_u',0)+.64)&(pts[:,2]<s.get('floor_z_u',0)+83.2)
- anchor=np.array([64.,-96.]);az=float(floor_at([anchor],t)[0]);radius=math.ceil(np.linalg.norm(v-np.array([*anchor,az]),axis=1).max())+2
+ anchor=np.array([64.,-88. if tid=='STAIR_SPIRAL_WELL' else -96.]);az=float(floor_at([anchor],t)[0]);radius=math.ceil(np.linalg.norm(v-np.array([*anchor,az]),axis=1).max())+2
  a=dict(id=f'{tid}_seed{seed}',template=tid,variant=seed,bytes=b,vertices=v,anchor=anchor.tolist(),anchor_z=az,radius=radius,triangles=h[10],walk_intrusions=int(walk.sum()),door_intrusions=int(door.sum()),visible_relief_samples=int((inside(xy,poly)&(dist(xy,poly)>.25)&(pts[:,2]>fl+.64)&(pts[:,2]<t['ceiling_z_u'])).sum()),anchors=json.loads((root/f'exports/{tid}_seed{seed}_anchors_screens.json').read_text()),sha256=sha(p))
  CACHE[key]=a;return a
 def transform(xy,r):
