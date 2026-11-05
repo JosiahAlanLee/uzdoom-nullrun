@@ -513,7 +513,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
     if(ModelShadowEnabled==0) return 1.0;
     float row=abs(lightcolorA)-1.0;
     for(int i=0;i<5;++i) if(ModelShadowPositions[i].w>0.0 && abs(ModelShadowRows[i]-row)<.1)
-        return mix(1.0, sampleModelShadow(ModelShadowAtlas,pixelpos.xyz-lightpos.xyz,i), ModelShadowWeights[i]);
+        // Fog intensity fades independently; the real light still needs solid shadows.
+        return sampleModelShadow(ModelShadowAtlas,pixelpos.xyz-lightpos.xyz,i);
     return 1.0;
 }
 

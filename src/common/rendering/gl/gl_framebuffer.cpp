@@ -58,6 +58,7 @@
 EXTERN_CVAR (Bool, vid_vsync)
 EXTERN_CVAR(Int, gl_tonemap)
 EXTERN_CVAR(Bool, cl_capfps)
+EXTERN_CVAR(Bool, gl_playerlamp_modelshadow)
 EXTERN_CVAR(Int, gl_pipeline_depth);
 
 void gl_LoadExtensions();
@@ -466,7 +467,7 @@ void OpenGLFrameBuffer::UpdateShadowMap()
 		for (int i = 0; i < 4; ++i)
 			GLRenderer->mShadowMapShader->Uniforms->ModelShadowRows[i] = screen->mShadowMap.ModelDepthReady && screen->mShadowMap.FogPositions[i][3] > 0
 				? screen->mShadowMap.FogColors[i][3] : -1;
-		GLRenderer->mShadowMapShader->Uniforms->PlayerShadowRow = screen->mShadowMap.ModelDepthReady && screen->mShadowMap.FogPositions[4][3] > 0 ? screen->mShadowMap.FogColors[4][3] : -1;
+		GLRenderer->mShadowMapShader->Uniforms->PlayerShadowRow = gl_playerlamp_modelshadow && screen->mShadowMap.ModelDepthReady && screen->mShadowMap.FogPositions[4][3] > 0 ? screen->mShadowMap.FogColors[4][3] : -1;
 		GLRenderer->mShadowMapShader->Uniforms.SetData();
 		static_cast<GLDataBuffer*>(GLRenderer->mShadowMapShader->Uniforms.GetBuffer())->BindBase();
 
