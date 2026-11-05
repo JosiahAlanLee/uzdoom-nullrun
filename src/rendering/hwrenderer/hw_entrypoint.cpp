@@ -181,6 +181,8 @@ void CleanSWDrawer()
 
 static bool ActorCastsShadowColumn(AActor *mo)
 {
+	// Architecture receives light/shadows but must never evict creature casters.
+	if (mo->GetStatNum() == STAT_ARCHITECTURE) return false;
 	if (mo->renderflags & (RF_FLATSPRITE | RF_WALLSPRITE | RF_INVISIBLE)) return false;
 	if (mo->renderflags & RF_CASTSPRITESHADOW) return true;
 	if (mo->renderflags & RF_NOSPRITESHADOW) return false;

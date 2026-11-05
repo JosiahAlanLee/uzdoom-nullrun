@@ -37,6 +37,7 @@ enum
 	STAT_CORPSEPOINTER,						// An entry in Hexen's corpse queue
 	STAT_TRAVELLING,						// An actor temporarily travelling to a new map
 	STAT_STATIC,							// persistent across maps.
+	STAT_ARCHITECTURE,					// level-local, visible static room shells; no ticks.
 
   // Thinkers that do think
 	STAT_FIRST_THINKING=32,
