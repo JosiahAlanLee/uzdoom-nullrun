@@ -1,5 +1,5 @@
 // Loopback OSC protocol v2; incoming events reach NetworkProcess.
-struct NRPlate native { native static void SetDrive(double beat, double sub, bool playing, int mood); }
+struct NRPlate native { native static void SetDrive(double beat, double sub, bool playing, int mood); native static double GetPhase(); native static double GetSub(); }
 struct NRClock native
 {
     native static double GetBeat();

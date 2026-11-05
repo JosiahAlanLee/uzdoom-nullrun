@@ -425,7 +425,7 @@ void Tick() {
  sub+=std::clamp(targetSub-sub,-.4*dt,.4*dt);blend=std::min(1.,blend+dt);
  // A seek/reconnect cannot jump the visual phase; only forward beat increments count.
  enabled+=std::clamp((nr_chladni?1.:0.)-enabled,-dt,dt);
- phase+=(fresh&&playing?rate:.15)*dt;
+ if(fresh&&playing){double target=sampleBeat*.78539816339+rate*(now-sampleMs)/1000.;phase+=std::clamp(std::remainder(target-phase,6.28318530718),-4.5*dt,4.5*dt);}else phase+=.15*dt;
  if(phase>6283.18530718)phase-=6283.18530718;
  Snapshot={{float(phase),float(sub),float(blend),float(enabled)},{float(oldMood),float(newMood),0,0}};
 }
@@ -440,3 +440,6 @@ DEFINE_ACTION_FUNCTION_NATIVE0(_NRPlate,SetDrive,nullptr) {
  PARAM_PROLOGUE;PARAM_FLOAT(beat);PARAM_FLOAT(sub);PARAM_BOOL(playing);PARAM_INT(mood);
  NRPlate::SetDrive(beat,sub,playing,mood);return 0;
 }
+
+DEFINE_ACTION_FUNCTION_NATIVE0(_NRPlate,GetPhase,nullptr){PARAM_PROLOGUE;ACTION_RETURN_FLOAT(NRPlate::Snapshot.drive[0]);}
+DEFINE_ACTION_FUNCTION_NATIVE0(_NRPlate,GetSub,nullptr){PARAM_PROLOGUE;ACTION_RETURN_FLOAT(NRPlate::Snapshot.drive[1]);}
