@@ -103,6 +103,7 @@ void FHWModelRenderer::EndDrawModel(FRenderStyle style, int smf_flags)
 void FHWModelRenderer::BeginDrawHUDModel(FRenderStyle style, const VSMatrix &objectToWorldMatrix, bool mirrored, int smf_flags)
 {
 	state.SetDepthFunc(DF_LEqual);
+	state.EnableTexture(true);
 	state.SetDepthClamp(true);
 
 	// [BB] In case the model should be rendered translucent, do back face culling.
@@ -113,6 +114,8 @@ void FHWModelRenderer::BeginDrawHUDModel(FRenderStyle style, const VSMatrix &obj
 		state.SetCulling((mirrored ^ portalState.isMirrored()) ? Cull_CW : Cull_CCW);
 	}
 
+	// As in BeginDrawModel: enabling this matrix uploads its inverse-transpose
+	// normal matrix in both GL ApplyMatrices and Vulkan PushMatrices.
 	state.mModelMatrix = objectToWorldMatrix;
 	state.EnableModelMatrix(true);
 }

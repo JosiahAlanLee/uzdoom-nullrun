@@ -46,7 +46,7 @@ EXTERN_CVAR(Bool, r_drawplayersprites)
 EXTERN_CVAR(Bool, r_deathcamera)
 
 
-CVARD(Bool, gl_weapon_purelightlevel, false, CVAR_GLOBALCONFIG | CVAR_ARCHIVE, "[This feature is temporarily disabled] Makes the lighting on weapon sprites (or models) purely match the sector's light level you're standing in");
+CVARD(Bool, gl_weapon_purelightlevel, true, CVAR_GLOBALCONFIG | CVAR_ARCHIVE, "Makes HUD weapons match sector lighting without the weapon brightness floors");
 
 //==========================================================================
 //
@@ -62,7 +62,7 @@ void HWDrawInfo::DrawPSprite(HUDSprite *huds, FRenderState &state)
 	}
 	else
 	{
-		SetColor(state, Level, lightmode, huds->lightlevel, 0, isFullbrightScene(), huds->cm, huds->alpha, true);
+		SetColor(state, Level, lightmode, huds->lightlevel, 0, isFullbrightScene(), huds->cm, huds->alpha, huds->mframe == nullptr);
 	}
 	state.SetLightIndex(-1);
 	state.SetRenderStyle(huds->RenderStyle);
@@ -354,7 +354,7 @@ WeaponLighting HWDrawInfo::GetWeaponLighting(sector_t *viewsector, const DVector
 
 		l.lightlevel = CalcLightLevel(lightmode, l.lightlevel, getExtraLight(), true, 0, weaponPureLightLevel);
 
-		if (isSoftwareLighting(lightmode) || l.lightlevel < 92)
+		if (!weaponPureLightLevel && (isSoftwareLighting(lightmode) || l.lightlevel < 92))
 		{
 			// Korshun: the way based on max possible light level for sector like in software renderer.
 			double min_L = 36.0 / 31.0 - ((l.lightlevel / 255.0) * (63.0 / 31.0)); // Lightlevel in range 0-63
@@ -365,7 +365,7 @@ WeaponLighting HWDrawInfo::GetWeaponLighting(sector_t *viewsector, const DVector
 
 			l.lightlevel = int((1.0 - min_L) * 255);
 		}
-		else
+		else if (!weaponPureLightLevel)
 		{
 			l.lightlevel = (2 * l.lightlevel + 255) / 3;
 		}
@@ -849,7 +849,11 @@ void HWDrawInfo::PreparePlayerSprites3D(sector_t * viewsector, area_t in_area)
 		{
 			if (!(smf_flags & MDL_NOPERPIXELLIGHTING))
 			{
-				hw_GetDynModelLight(playermo, lightdata);
+				// Gather at the viewmodel, rather than the player body centre.
+				const auto yaw = vp.Angles.Yaw;
+				const auto pitch = vp.Angles.Pitch;
+				const DVector3 sample = vp.Pos + DVector3(14 * yaw.Cos() * pitch.Cos(), 14 * yaw.Sin() * pitch.Cos(), -14 * pitch.Sin() - 6);
+				hw_GetDynModelLight(playermo, lightdata, &sample, 24.f);
 				hudsprite.lightindex = screen->mLights->UploadLights(lightdata);
 			}
 			else
