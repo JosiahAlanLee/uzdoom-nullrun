@@ -345,6 +345,17 @@ void VkRenderState::ApplyStreamData()
 	else
 		mStreamData.timer = 0.0f;
 
+
+    mStreamData.nrPlateRoom = {0,0,0,0}; mStreamData.nrPlateTint = {0,0,0,0};
+    if (mMaterial.mMaterial && mMaterial.mMaterial->Source()) {
+        int ix = mMaterial.mMaterial->Source()->GetShaderIndex() - FIRST_USER_SHADER;
+        if (ix >= 0 && unsigned(ix) < usershaders.Size()) {
+            const auto &p = usershaders[ix].plate;
+            mStreamData.nrPlateRoom = {p[0],p[1],p[2],p[3]};
+            mStreamData.nrPlateTint = {p[4],0,0,0};
+        }
+    }
+
 	if (!mStreamBufferWriter.Write(mStreamData))
 	{
 		WaitForStreamBuffers();

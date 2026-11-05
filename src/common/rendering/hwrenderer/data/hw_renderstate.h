@@ -217,7 +217,7 @@ struct StreamData
 
 	FVector4 uDetailParms;
 	FVector4 uNpotEmulation;
-	FVector4 padding1, padding2, padding3;
+	FVector4 nrPlateRoom, nrPlateTint, padding3;
 };
 
 class FRenderState

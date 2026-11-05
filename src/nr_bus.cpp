@@ -399,6 +399,7 @@ DEFINE_ACTION_FUNCTION_NATIVE0(_NR_OSC,SendEvent,nullptr) {
 }
 
 void NR_OSC_Frame() {
+    NRPlate::Tick();
     NRClock::Tick();
     NR_OSC_Poll();
     if(!NR_OSC_Enabled)return;
@@ -407,4 +408,35 @@ void NR_OSC_Frame() {
     const auto& s=cachedClock;
     NRClock::ShaderSnapshot={{float(s.phase),float(s.barBeat),float(s.bar),float(s.tempo)},
         {float(s.bpb),float(s.running),float(s.external),0}};
+}
+
+// Chladni material controls: cosmetic, main thread only, independent of OSC enable.
+CVAR(Bool, nr_chladni, true, CVAR_ARCHIVE)
+namespace NRPlate {
+ShaderData Snapshot;
+static double sampleBeat=0, rate=0, enabled=0, sampleSub=0, phase=0, sub=0, targetSub=0;
+static double lastMs=0, latchMs=-1000, sampleMs=-10000, oldMood=0, newMood=0, blend=1;
+static bool playing=false;
+static int requestedMood=0;
+void Tick() {
+ double now=I_msTimeF(),dt=lastMs?std::clamp((now-lastMs)/1000.,0.,.1):0.;lastMs=now;
+ bool fresh=now-sampleMs<1000;
+ if(now-latchMs>=1000) {targetSub=fresh?sampleSub:0.;latchMs=now; if(blend>=1&&requestedMood!=newMood){oldMood=newMood;newMood=requestedMood;blend=0;}}
+ sub+=std::clamp(targetSub-sub,-.4*dt,.4*dt);blend=std::min(1.,blend+dt);
+ // A seek/reconnect cannot jump the visual phase; only forward beat increments count.
+ enabled+=std::clamp((nr_chladni?1.:0.)-enabled,-dt,dt);
+ phase+=(fresh&&playing?rate:.15)*dt;
+ if(phase>6283.18530718)phase-=6283.18530718;
+ Snapshot={{float(phase),float(sub),float(blend),float(enabled)},{float(oldMood),float(newMood),0,0}};
+}
+void SetDrive(double beat,double value,bool run,int mood) {
+ if(!std::isfinite(beat)||!std::isfinite(value))return;
+ double now=I_msTimeF(), elapsed=(now-sampleMs)/1000.;
+ if(elapsed>.001)rate=std::clamp((beat-sampleBeat)*.78539816339/elapsed,0.,4.5);
+ sampleBeat=beat;sampleSub=std::clamp(value,0.,1.);playing=run;sampleMs=I_msTimeF();requestedMood=std::clamp(mood,0,3);
+}
+}
+DEFINE_ACTION_FUNCTION_NATIVE0(_NRPlate,SetDrive,nullptr) {
+ PARAM_PROLOGUE;PARAM_FLOAT(beat);PARAM_FLOAT(sub);PARAM_BOOL(playing);PARAM_INT(mood);
+ NRPlate::SetDrive(beat,sub,playing,mood);return 0;
 }

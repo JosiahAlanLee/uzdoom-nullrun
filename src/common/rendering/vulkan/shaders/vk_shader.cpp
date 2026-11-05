@@ -187,7 +187,8 @@ static const char *shaderBindings = R"(
 	layout(set = 0, binding = 2) uniform accelerationStructureEXT TopLevelAS;
 	#endif
 
-	// This must match the HWViewpointUniforms struct
+	#define NR_PLATE_UNIFORMS 1
+		// This must match the HWViewpointUniforms struct
 	layout(set = 1, binding = 0, std140) uniform readonly ViewpointUBO {
 		mat4 ProjectionMatrix;
 		mat4 ViewMatrix;
@@ -196,6 +197,8 @@ static const char *shaderBindings = R"(
 		vec4 uCameraPos;
 		vec4 uNrClock;
 		vec4 uNrClockExt;
+            vec4 uNrPlate;
+            vec4 uNrPlateModes;
 		vec4 uClipLine;
 
 		float uGlobVis;			// uGlobVis = R_GetGlobVis(r_visibility) / 32.0
@@ -247,7 +250,7 @@ static const char *shaderBindings = R"(
 
 		vec4 uDetailParms;
 		vec4 uNpotEmulation;
-		vec4 padding1, padding2, padding3;
+		vec4 nrPlateRoom, nrPlateTint, padding3;
 	};
 
 	layout(set = 1, binding = 2, std140) uniform readonly StreamUBO {
@@ -342,6 +345,8 @@ static const char *shaderBindings = R"(
 	#define uDesaturationFactor data[uDataIndex].uDesaturationFactor
 	#define uInterpolationFactor data[uDataIndex].uInterpolationFactor
 	#define timer data[uDataIndex].timer
+    #define nrPlateRoom data[uDataIndex].nrPlateRoom
+    #define nrPlateTint data[uDataIndex].nrPlateTint
 	#define useVertexData data[uDataIndex].useVertexData
 	#define uVertexColor data[uDataIndex].uVertexColor
 	#define uVertexNormal data[uDataIndex].uVertexNormal

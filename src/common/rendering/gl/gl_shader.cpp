@@ -303,6 +303,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 		precision highp int;
 		precision highp float;
 
+		#define NR_PLATE_UNIFORMS 1
 		// This must match the HWViewpointUniforms struct
 		layout(std140) uniform ViewpointUBO {
 			mat4 ProjectionMatrix;
@@ -312,6 +313,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 			vec4 uCameraPos;
 			vec4 uNrClock;
 			vec4 uNrClockExt;
+            vec4 uNrPlate;
+            vec4 uNrPlateModes;
 			vec4 uClipLine;
 
 			float uGlobVis;			// uGlobVis = R_GetGlobVis(r_visibility) / 32.0
@@ -423,6 +426,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 
 		// timer data
 		uniform float timer;
+        uniform vec4 nrPlateRoom;
+        uniform vec4 nrPlateTint;
 
 		// material types
 		#if defined(SPECULAR)
@@ -781,6 +786,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	muTextureModulateColor.Init(hShader, "uTextureModulateColor");
 	muTextureBlendColor.Init(hShader, "uTextureBlendColor");
 	muTimer.Init(hShader, "timer");
+    muNrPlateRoom.Init(hShader,"nrPlateRoom");
+    muNrPlateTint.Init(hShader,"nrPlateTint");
 
 	lights_index = glGetUniformLocation(hShader, "lights");
 	modelmatrix_index = glGetUniformLocation(hShader, "ModelMatrix");
