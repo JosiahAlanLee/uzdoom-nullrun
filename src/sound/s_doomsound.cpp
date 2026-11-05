@@ -1138,6 +1138,8 @@ void DoomSoundEngine::CalcPosVel(int type, const void* source, const float pt[3]
 
 // Audio-only propagation: never touch validcount, soundtraversed or LastHeard.
 // One bounded Dijkstra flood per listener every four tics, shared by all voices.
+EXTERN_CVAR(Bool, snd_occlusion_debug)
+
 float DoomSoundEngine::GetOcclusion(const FVector3& pos)
 {
  // ListenerObject is an untracked identity pointer, not safe to dereference
@@ -1176,7 +1178,10 @@ float DoomSoundEngine::GetOcclusion(const FVector3& pos)
     double ceiling = min(sec->ceilingplane.ZatPoint(middle),other->ceilingplane.ZatPoint(middle));
     // A moving door changes transmission continuously with its aperture.
     float open = float(clamp((ceiling-floor)/64.,0.,1.));
-    float cost = node.first + .015f + 1.1f*(1.f-open)*(1.f-open);
+    // A pocket door has an entry and an exit edge: split its loss.
+    // Open trim boundaries add no fake loss. Native OpenAL rolloff
+    // already accounts for source distance independently of topology.
+    float cost = node.first + .55f*(1.f-open)*(1.f-open);
     if (line->flags & ML_SOUNDBLOCK) cost += .75f;
     int i = other->Index();
     if (cost < AcousticCosts[i]) { AcousticCosts[i]=cost; queue.push({cost,i}); }
@@ -1194,6 +1199,7 @@ float DoomSoundEngine::GetOcclusion(const FVector3& pos)
  FTraceResults hit;
  bool blocked=Trace(start,from,delta/length,length,0,0,nullptr,hit);
  float cost=AcousticCosts[to->Index()];
+ if (snd_occlusion_debug) Printf(PRINT_LOG, "ACOUSTIC_GRAPH listener_group=%d source_group=%d raw_cost=%.4f blocked=%d\n", from->PortalGroup, to->PortalGroup, cost, int(blocked));
  if (!blocked && cost < .4f) return 0.f;
  // Diffraction around a corner loses brightness even through an open route.
  return min(1.7f, max(blocked ? .32f : 0.f,cost));
