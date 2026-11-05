@@ -10,7 +10,8 @@ def spec(albedo,rough,metal):
  a=np.asarray(Image.open(albedo).convert('RGB'),np.float32)/255;r=np.asarray(Image.open(rough).convert('L'),np.float32)/255;m=np.asarray(Image.open(metal).convert('L'),np.float32)/255;x=(.04*(1-m[:,:,None])+a*m[:,:,None])*np.sqrt(1-r[:,:,None]);out=io.BytesIO();Image.fromarray(np.uint8(np.clip(x,0,1)*255)).save(out,format='PNG');return out.getvalue()
 for kind,sub,prefix in [('mace','magmace-grip-r2','magmace'),('model74','transit-r2','transit')]:
  for n in ['albedo','normal','roughness','metallic']:addfile(f'models/weaponlit/{kind}/{n}.png',ART/sub/f'{prefix}_{n}.png')
- e[f'models/weaponlit/{kind}/specular.png']=spec(ART/sub/f'{prefix}_albedo.png',ART/sub/f'{prefix}_roughness.png',ART/sub/f'{prefix}_metallic.png')
+ provided_spec=ART/sub/f'{prefix}_specular.png'
+ e[f'models/weaponlit/{kind}/specular.png']=provided_spec.read_bytes() if provided_spec.exists() else spec(ART/sub/f'{prefix}_albedo.png',ART/sub/f'{prefix}_roughness.png',ART/sub/f'{prefix}_metallic.png')
 for n,src in [('albedo','albedo'),('normal','normal-engine'),('roughness','roughness'),('metallic','metallic'),('ao','ao')]:addfile(f'models/weaponlit/hands/{n}.png',ARMS/(src+'.png'))
 e['models/weaponlit/hands/specular.png']=spec(ARMS/'albedo.png',ARMS/'roughness.png',ARMS/'metallic.png')
 for kind in ['mace','model74','original']:addfile(f'models/weaponlit/{kind}.iqm',O/(kind+'-grip.iqm'))
