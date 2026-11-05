@@ -1,0 +1,7 @@
+Weapon lighting/grip integration sources, 2026-11-05.
+
+Run the scripts from a private artifact directory containing the read-only input exports listed in each script. The completed working directory is `/home/echevarian/dev/shared/codex/nullrun-combined-20261104/magmace-lit-r1`. The input Blender scenes, hands IQM and earlier trials are read-only. `export-assets.py` performs mesh/action export only, not a render or bake. `author_grips.py` decodes v3 GRIP palm matrices, authors hand roots and fits weapons to the grasp saddles, retaining original Transit mechanics and work props. `pack_models.py` writes the combined IQMs. `normalize_audio.py` creates private normalized 48 kHz files. `package.py` overlays the crash-fixed mace and all comparison variants using staged package replacement.
+
+Engine commits ee9e3c4 and 6a95fdc implement default pure sector lighting, world-model color treatment, eye-forward dynamic light sampling and HUD textured normal shading. Normal matrices were already automatic on GL and Vulkan; no invented API was added. Stock remains unchanged.
+
+The full trial retains every shells-r1 load-order entry and launcher. The additional package is magmace-lit.pk3; the filtered lamp package changes only its Model74 socket mount. Runtime binaries are built from 6a95fdc; this tools-only commit does not change the engine binary. See the artifact README/FEATURE-AUDIT.json/LAUNCHER-DIFF.patch and final verification report for exercised paths and objections. No safety or luminance tests are part of this job, per Josiah's explicit instruction.
