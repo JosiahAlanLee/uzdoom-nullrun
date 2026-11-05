@@ -1,0 +1,60 @@
+--- a/trial/run-fork.sh
++++ b/trial/run-fork.sh
+@@ -19,8 +19,13 @@
+ if [[ -n ${NR_SEED:-} ]]; then
+   [[ $NR_SEED =~ ^[0-9]+$ ]] || { echo "NR_SEED must be a nonnegative integer" >&2; exit 2; }
+   (ulimit -v 8388608; NR_TRIAL_ROOT="$PWD" NR_GENERATED_PACKAGE="$session/generated-depths.pk3" OPENBLAS_NUM_THREADS=1 "${NR_PYTHON:-/home/echevarian/miniconda3/envs/hydrapy/bin/python}" -I -B "$PWD/levelgen/build_depths.py" "$NR_SEED")
+-  files[${#files[@]}-2]="$session/shells.pk3"
+-  files[${#files[@]}-1]="$session/generated-depths.pk3"
++  for index in "${!files[@]}"; do
++    case "${files[index]##*/}" in
++      shells.pk3) files[index]="$session/shells.pk3";;
++      generated-depths.pk3) files[index]="$session/generated-depths.pk3";;
++      chladni-drive.pk3) files[index]="$session/chladni-drive.pk3";;
++    esac
++  done
+   export NR_X=61
+ fi
+ mapopt=(); if [[ -n ${NR_X:-${NR9_MAP:-}} ]]; then mapopt=(-warp "${NR_X:-${NR9_MAP}}"); fi
+--- a/trial/load-order.json
++++ b/trial/load-order.json
+@@ -46,7 +46,8 @@
+     "gait-fix.pk3",
+     "foley-hooks.pk3",
+     "shells.pk3",
+-    "generated-depths.pk3"
++    "generated-depths.pk3",
++    "chladni-drive.pk3"
+   ],
+   "stock": [
+     "bootstrap-v9.pk3",
+--- a/live/chain.py
++++ b/live/chain.py
+@@ -27,7 +27,7 @@
+  env.update(XDG_CONFIG_HOME=str(run/'config'),XDG_DATA_HOME=str(run/'data'),XDG_CACHE_HOME=str(run/'cache'))
+  def spawn(name,cmd,e=None,cwd=None,pipe=False):
+   f=(run/(name+'.log')).open('w');logs.append(f)
+-  proc=subprocess.Popen(cmd,cwd=cwd or run,env=e or env,stdin=subprocess.PIPE if pipe else subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT,start_new_session=True,text=True,bufsize=1,pass_fds=((int(os.environ['OSC_GPU_LOCK_FD']),) if os.environ.get('OSC_GPU_LOCK_FD') else ()))
++  proc=subprocess.Popen(cmd,preexec_fn=(lambda:resource.setrlimit(resource.RLIMIT_AS,(resource.RLIM_INFINITY,resource.RLIM_INFINITY))) if name=="game" else None,cwd=cwd or run,env=e or env,stdin=subprocess.PIPE if pipe else subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT,start_new_session=True,text=True,bufsize=1,pass_fds=((int(os.environ['OSC_GPU_LOCK_FD']),) if os.environ.get('OSC_GPU_LOCK_FD') else ()))
+   children.append((name,proc));return proc
+  def wait(fn,seconds=120):
+   end=time.monotonic()+seconds
+@@ -65,7 +65,7 @@
+    if not seedarg.isdigit():raise ValueError('NR_SEED must be a nonnegative integer')
+    target=run/'generated-depths.pk3'
+    subprocess.run([PY,'-I','-B',str(build/'levelgen/build_depths.py'),seedarg],env=dict(env,NR_TRIAL_ROOT=str(build),NR_GENERATED_PACKAGE=str(target)),check=True)
+-   files[-2]=str(run/('shells.pk3' if a.fork else 'stock-shells.pk3'));files[-1]=str(target);tablepath=run/'room-table.json'
++   files=[str(run/Path(f).name) if Path(f).name in ['shells.pk3','stock-shells.pk3','generated-depths.pk3','chladni-drive.pk3'] else f for f in files];tablepath=run/'room-table.json'
+   table=json.loads(tablepath.read_text());compat=compile_compat(table,run/'vcv-compat.pk3') if seedarg else str(L/'vcv-compat.pk3');(run/'room-table.json').write_text(json.dumps(table,indent=2))
+   pdassets=run/'pd';subprocess.run([PY,str(L/'build_pd.py')],env=dict(env,NR_ROOM_TABLE=str(tablepath),NR_PD_OUTPUT=str(pdassets)),check=True)
+   for asset in (L/'pd').glob('*.pd'):
+@@ -123,7 +123,8 @@
+   gameenv['LD_PRELOAD']=os.environ.get('LD_PRELOAD') or ':'.join([str(L/'capture-physical.so'),*system])
+   if a.capture:gameenv.update(NULLRUN_FRAME=str(run/'frame'),SDL_VIDEODRIVER='offscreen')
+   with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as r:r.bind(('127.0.0.1',0));port=r.getsockname()[1]
+-  cmd=['pw-jack',str(build/('fork-runtime/uzdoom' if a.fork else 'runtime-binary/uzdoom')),'-port',str(port),'-iwad',str(build/'freedoom2.wad'),'-file',*files[:-1],compat,files[-1],'-config',str(cfg),'-savedir',str(run/'saves'),'-noautoload','-nointro','-nostartup','-stdout','+nr_music_root',str(build/'bank'),'+nr_music_mode','1','+snd_musicvolume','0','+snd_efx','false','+snd_aldriver','jack']
++  generated_index=next(i for i,f in enumerate(files) if Path(f).name=='generated-depths.pk3')
++  cmd=['pw-jack',str(build/('fork-runtime/uzdoom' if a.fork else 'runtime-binary/uzdoom')),'-port',str(port),'-iwad',str(build/'freedoom2.wad'),'-file',*files[:generated_index],compat,*files[generated_index:],'-config',str(cfg),'-savedir',str(run/'saves'),'-noautoload','-nointro','-nostartup','-stdout','+nr_music_root',str(build/'bank'),'+nr_music_mode','1','+snd_musicvolume','0','+snd_efx','false','+snd_aldriver','jack']
+   if a.fork:cmd+=['+gl_distfog','70','+gl_light_shadowmap','true','+gl_light_shadowmap_actors','true','+gl_light_shadowmap_models','true','+nr_osc_port',str(oscport),'+nr_osc_events','63','+snd_occlusion','false']
+   if not a.fork:cmd+=['+bind','f24','netevent nr_music_beat']
+   mapnum=os.environ.get('NR_X') or os.environ.get('NR9_MAP') or os.environ.get('V92_MAP')
