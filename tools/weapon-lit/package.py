@@ -15,6 +15,7 @@ for n,src in [('albedo','albedo'),('normal','normal-engine'),('roughness','rough
 e['models/weaponlit/hands/specular.png']=spec(ARMS/'albedo.png',ARMS/'roughness.png',ARMS/'metallic.png')
 for kind in ['mace','model74','original']:addfile(f'models/weaponlit/{kind}.iqm',O/(kind+'-grip.iqm'))
 with zipfile.ZipFile(B/'loop-models-v3.pk3') as z:
+ e['sprites/NV74A0.png']=z.read('sprites/NVWPA0.png') # Weapon pickup validates Ready sprite even for models.
  for n in ['gun-albedo','gun-normal','gun-roughness','gun-metallic','gun-ao']:e[f'models/weaponlit/original/{n}.png']=z.read(f'models/loop/transit/{n}.png')
 # Compute the old gun's specular from unchanged material maps.
 for n in ['albedo','roughness','metallic']:
