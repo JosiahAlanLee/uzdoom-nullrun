@@ -125,8 +125,7 @@ void HWDrawInfo::GetDynSpriteLight(AActor *self, float x, float y, float z, FSec
 			if (!node) continue;
 
 			light=node->lightsource;
-			// DONTLIGHTSELF protects the world body, not its held weapon.
-					if (light->ShouldLightActor(self) || (samplePos && light->target == self && light->visibletoplayer && light->IsActive() && !((*light->pLightFlags) & LF_DONTLIGHTACTORS)))
+			if (light->ShouldLightActor(self))
 			{
 				float dist;
 				FVector3 L;
