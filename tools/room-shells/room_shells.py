@@ -2,6 +2,7 @@
 import os,json,math,struct,io,zipfile,tempfile,hashlib
 from pathlib import Path
 import numpy as np
+import room_screens
 IDS=['SLICE_TIDAL_HUB','SETP_V07_VALVE_HALL','CORR_DOGLEG_DUCT','SETP_TIDAL_LIGHTWELL','STAIR_SPIRAL_WELL']
 CACHE={}
 def sha(p):
@@ -101,7 +102,7 @@ def prepare(lv,side,mp,conv,root):
     fl=float(floor_at([p[:2]],t)[0]);width=screen['size_u']['width'];height=screen['size_u']['height']
     if p[2]-height/2<fl+1 or p[2]+height/2>t['ceiling_z_u']-1:row['anchor_notes'].append(dict(screen=screen['id'],reason='screen outside actual vertical floor/ceiling clearance'));continue
     xy=transform(p[:2],r);n=conv.rot_pt(normal[0],normal[1],r['rotation']);angle=math.degrees(math.atan2(n[1],n[0]))+90
-    mp['things'].append(dict(x=xy[0],y=xy[1],height=p[2]-fl,type=31220,angle=angle,scalex=width,scaley=height,**thingflags()))
+    mp['things'].append(dict(x=xy[0],y=xy[1],height=p[2]-fl,type=room_screens.thingtype(lv["seed"],r["room_id"]),angle=angle,scalex=width,scaley=height,**thingflags()))
     row['screens'].append(dict(id=screen['id'],raw_anchor=raw,position=[*xy,r['floor_z']+p[2]],inward_offset=offset,normal=n,size=[width,height],angle=angle))
   rows.append(row)
  for thing in mp["things"]:
@@ -110,7 +111,7 @@ def prepare(lv,side,mp,conv,root):
    if isinstance(value,np.generic):thing[key]=value.item()
  return rows,used
 def thingflags():return dict(skill1=True,skill2=True,skill3=True,skill4=True,skill5=True,single=True,coop=True,dm=True)
-def emit(parent,rows,used,root):
+def emit(parent,rows,used,root,table=None):
  from PIL import Image,ImageDraw
  root=Path(root);decl=['class NRRoomArchitecture:StaticArchitecture {}'];model=[];nums=[];entries={};tiny=io.BytesIO();Image.new('RGBA',(1,1),(255,255,255,255)).save(tiny,format='PNG')
  for id,a in used.items():
@@ -128,11 +129,28 @@ def emit(parent,rows,used,root):
  entries['CVARINFO']=b'server bool nr_room_shells=true;'
  entries['MODELDEF']='\n'.join(model).encode();entries['MAPINFO']=('GameInfo { AddEventHandlers="NRRoomShellControl" }\nDoomEdNums {\n'+'\n'.join(nums)+'\n}').encode();entries['GLDEFS']=b'material texture "models/room-shells/kit.png" {normal "models/room-shells/normal.png" metallic "models/room-shells/metallic.png" roughness "models/room-shells/roughness.png" ao "models/room-shells/ao.png"}'
  report={'source':str(root),'placements':rows,'assets':{id:{k:v for k,v in a.items() if k not in ['bytes','vertices','anchors']} for id,a in used.items()},'screen_hz':35/18,'source_meshes_scaled':False,'source_anchor_flicker_overridden':True,'stock_fallback':'same StaticArchitecture defaults and level-local nonthinking stat 6; native mesh shadow atlas unavailable'};entries['shells-placement.json']=json.dumps(report,indent=1).encode()
+ ch=room_screens.decorate(entries,rows,table);decl+=ch['decl']
  fallback='''class StaticArchitecture:Actor {Default {+NOINTERACTION +NOBLOCKMAP +NOGRAVITY +DONTINTERPOLATE +NOSPRITESHADOW -SOLID -SHOOTABLE Radius 1;Height 1;RenderRadius 1024;} override void BeginPlay(){Super.BeginPlay();ClearInterpolation();ChangeStatNum(6);} States{Spawn:TNT1 A -1;Stop;}}\n'''
  for name,base in [('shells.pk3',''),('stock-shells.pk3',fallback)]:
   b=io.BytesIO()
   with zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z:
-   for n,data in entries.items():z.writestr(n,data)
-   z.writestr('ZSCRIPT','version "4.15.1"\n'+base+'\n'.join(decl))
+   for n,data in entries.items():
+    if name=='shells.pk3' and n=='MAPINFO':data=data.replace(b'GameInfo {AddEventHandlers="NRChladniDrive"}',b'')
+    if name=='stock-shells.pk3' and n in ['GLDEFS','MAPINFO']:data=data if n=='GLDEFS' else data.replace(b'GameInfo {AddEventHandlers="NRChladniDrive"}',b'GameInfo {AddEventHandlers="NRChladniStock"}')
+    if name=='stock-shells.pk3' and n=='GLDEFS':data=data.split(b'\nhardwareShader')[0]
+    if name=='stock-shells.pk3' and n=='chladni-drive.zs':data=b'class NRChladniStock:EventHandler {override void WorldLoaded(WorldEvent e){if(!CVar.GetCVar("nr_chladni").GetBool()){let it=ThinkerIterator.Create("NRShellScreen",6);Actor a;while(a=Actor(it.Next()))a.SetStateLabel("Placeholder");}}}'
+    if name=='stock-shells.pk3' and n=='ANIMDEFS':data=entries['ANIMDEFS'].split(b'\ntexture NC')[0]+('\n'+'\n'.join(ch['stockanim'])).encode()
+    if name=='stock-shells.pk3' and n in ch['stockimages']:data=ch['stockimages'][n]
+    if name=='stock-shells.pk3' and n=='CVARINFO':data+=b'\nserver bool nr_chladni=true;'
+    z.writestr(n,data)
+   z.writestr('ZSCRIPT','version "4.15.1"\n'+base+'\n'.join(decl)+('\n#include "chladni-drive.zs"' if name=='stock-shells.pk3' else ''))
   oldlinks=atomic(Path(parent)/name,b.getvalue());report.setdefault('write_links_before',{})[name]=oldlinks
  atomic(Path(parent)/'shells-placement.json',json.dumps(report,indent=1))
+
+ # Driver is compiled after the generated class it reads; stock has its own loop-only handler.
+ b=io.BytesIO()
+ with zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED) as z:
+  z.writestr('ZSCRIPT','version "4.15.1"\n#include "chladni-drive.zs"')
+  z.writestr('chladni-drive.zs',entries['chladni-drive.zs'])
+  z.writestr('MAPINFO','GameInfo {AddEventHandlers="NRChladniDrive"}')
+ atomic(Path(parent)/'chladni-drive.pk3',b.getvalue())
