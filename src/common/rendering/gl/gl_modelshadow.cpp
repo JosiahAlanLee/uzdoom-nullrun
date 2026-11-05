@@ -92,6 +92,13 @@ void FGLModelShadowMap::Initialize()
 	Shader->Compile(FShaderProgram::Vertex, "shaders/glsl/modelshadow.vp", vertexCode, boneDefines.GetChars(), 430);
 	Shader->Compile(FShaderProgram::Fragment, "shaders/glsl/modelshadow.fp", "", 430);
 	Shader->Link("IQM model shadow depth");
+	Uniform.ModelDQS = glGetUniformLocation(Shader->Handle(), "ModelDQS");
+	Uniform.LightPosition = glGetUniformLocation(Shader->Handle(), "LightPosition");
+	Uniform.LightRadius = glGetUniformLocation(Shader->Handle(), "LightRadius");
+	Uniform.Face = glGetUniformLocation(Shader->Handle(), "Face");
+	Uniform.ObjectToWorld = glGetUniformLocation(Shader->Handle(), "ObjectToWorld");
+	Uniform.BoneBase = glGetUniformLocation(Shader->Handle(), "BoneBase");
+	Uniform.Interpolation = glGetUniformLocation(Shader->Handle(), "Interpolation");
 	glGenVertexArrays(1, &VAO);
 	glGenTextures(1, &Texture);
 	glBindTexture(GL_TEXTURE_2D, Texture);
@@ -221,29 +228,33 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 	glClearBufferfv(GL_DEPTH, 0, &one);
 	Shader->Bind();
 	static_cast<GLDataBuffer *>(screen->mBones->GetBuffer())->BindBase();
-	auto uniform = [this](const char *name) { return glGetUniformLocation(Shader->Handle(), name); };
-	glUniform1i(uniform("ModelDQS"), gl_model_dqs ? 1 : 0);
+	glUniform1i(Uniform.ModelDQS, gl_model_dqs ? 1 : 0);
 	int calls = 0;
 	for (int l = 0; l < 5; ++l)
 	{
 		if (l == 4 && !gl_playerlamp_modelshadow) continue;
 		auto light = sm.FogPositions[l];
 		if (light[3] <= .25f) continue;
-		glUniform3f(uniform("LightPosition"), light[0], light[2], light[1]);
-		glUniform1f(uniform("LightRadius"), light[3]);
+		glUniform3f(Uniform.LightPosition, light[0], light[2], light[1]);
+		glUniform1f(Uniform.LightRadius, light[3]);
 		for (int face = 0; face < 6; ++face)
 		{
 			glViewport(face*FaceSize, l*FaceSize, FaceSize, FaceSize);
-			glUniform1i(uniform("Face"), face);
+			glUniform1i(Uniform.Face, face);
 			for (auto &draw : Draws)
 			{
-				// Like circle casters, don't black out a light carried inside
-				// an actor. This check is conservative for offset meshes.
-				auto p = draw.Actor->InterpolatedPosition(sm.ModelTicFrac);
-				if ((p.X-light[0])*(p.X-light[0])+(p.Y-light[1])*(p.Y-light[1]) < draw.Actor->radius*draw.Actor->radius
+				// Match the submitted mesh origin, including offset/bob/floorclip.
+				double fraction = Net_ModifyObjectFrac(draw.Actor, sm.ModelTicFrac);
+				auto p = draw.Actor->InterpolatedPosition(fraction) + draw.Actor->WorldOffset;
+				p.Z += draw.Actor->GetBobOffset(fraction) - draw.Actor->Floorclip;
+				// A collision cylinder is much wider than a mesh's solid core.
+				// Only suppress lights essentially at its origin; close external
+				// lamps must still produce real geometry shadows.
+				double core = std::min(4.0, double(draw.Actor->radius) * .25);
+				if ((p.X-light[0])*(p.X-light[0])+(p.Y-light[1])*(p.Y-light[1]) < core*core
 					&& light[2] >= p.Z && light[2] <= p.Z+draw.Actor->Height) continue;
 				float matrix[16]; draw.Matrix.copy(matrix);
-				glUniformMatrix4fv(uniform("ObjectToWorld"), 1, GL_FALSE, matrix);
+				glUniformMatrix4fv(Uniform.ObjectToWorld, 1, GL_FALSE, matrix);
 				int boneBase = draw.BoneBase;
 				if (!screen->mBones->GetBufferType() && boneBase >= 0)
 				{
@@ -251,8 +262,8 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 					boneBase = screen->mBones->GetBinding(boneBase, &start, &size);
 					static_cast<GLDataBuffer *>(screen->mBones->GetBuffer())->BindRange(nullptr, start, size);
 				}
-				glUniform1i(uniform("BoneBase"), boneBase);
-				glUniform1f(uniform("Interpolation"), draw.Interpolation);
+				glUniform1i(Uniform.BoneBase, boneBase);
+				glUniform1f(Uniform.Interpolation, draw.Interpolation);
 				int offsets[2] = {draw.Frame1, draw.Frame2};
 				static_cast<GLVertexBuffer *>(draw.Buffer->vertexBuffer())->Bind(offsets);
 				if (draw.Indexed)

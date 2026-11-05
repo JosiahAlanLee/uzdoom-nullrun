@@ -49,6 +49,7 @@ private:
 		AActor *Actor;
 	};
 	void Initialize();
+	struct { GLint ModelDQS, LightPosition, LightRadius, Face, ObjectToWorld, BoneBase, Interpolation; } Uniform;
 	GLuint Texture = 0, Depth = 0, Framebuffer = 0, VAO = 0;
 	std::unique_ptr<FShaderProgram> Shader;
 	TArray<Draw> Draws;
