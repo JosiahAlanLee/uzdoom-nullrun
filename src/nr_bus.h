@@ -3,7 +3,7 @@
 struct AActor;
 struct player_t;
 extern bool NR_OSC_Enabled; // cached by nr_osc_port callback, main-thread only
-namespace NRPlate { struct ShaderData {float drive[4]{}, modes[4]{};}; extern ShaderData Snapshot; void Tick(); }
+namespace NRPlate { struct ShaderData {float drive[4]{}, modes[4]{};}; extern ShaderData Snapshot; extern bool Active; void Tick(); }
 void NR_OSC_Frame();
 void NR_OSC_Poll();
 void NR_OSC_Shutdown();

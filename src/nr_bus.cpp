@@ -399,7 +399,6 @@ DEFINE_ACTION_FUNCTION_NATIVE0(_NR_OSC,SendEvent,nullptr) {
 }
 
 void NR_OSC_Frame() {
-    NRPlate::Tick();
     NRClock::Tick();
     NR_OSC_Poll();
     if(!NR_OSC_Enabled)return;
@@ -414,6 +413,7 @@ void NR_OSC_Frame() {
 CVAR(Bool, nr_chladni, true, CVAR_ARCHIVE)
 namespace NRPlate {
 ShaderData Snapshot;
+bool Active=false;
 static double sampleBeat=0, rate=0, enabled=0, sampleSub=0, phase=0, sub=0, targetSub=0;
 static double lastMs=0, latchMs=-1000, sampleMs=-10000, oldMood=0, newMood=0, blend=1;
 static bool playing=false;
@@ -431,6 +431,7 @@ void Tick() {
 }
 void SetDrive(double beat,double value,bool run,int mood) {
  if(!std::isfinite(beat)||!std::isfinite(value))return;
+ Active=true;
  double now=I_msTimeF(), elapsed=(now-sampleMs)/1000.;
  if(elapsed>.001)rate=std::clamp((beat-sampleBeat)*.78539816339/elapsed,0.,4.5);
  sampleBeat=beat;sampleSub=std::clamp(value,0.,1.);playing=run;sampleMs=I_msTimeF();requestedMood=std::clamp(mood,0,3);
