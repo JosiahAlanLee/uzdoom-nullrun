@@ -1,0 +1,48 @@
+--- a/levelgen/build_depths.py
++++ b/levelgen/build_depths.py
+@@ -6,9 +6,10 @@
+ sys.path.insert(0,str(P))
+ import levelgen_to_udmf as conv,udmf_io,validate_udmf
+ from room_schema import generated_room,reverb_text
++import room_shells
+ T=Path(os.environ.get('NR_TRIAL_ROOT',str(P/'trial'))); SEEDS=[1,3,12]
+ def write(p,s):
+- p=Path(p);q=p.with_name(p.name+'.new');q.write_text(s);q.replace(p)
++ room_shells.atomic(p,s)
+ def wad(text):
+  blobs=[('MAP01',b''),('TEXTMAP',text.encode()),('ENDMAP',b'')];out=io.BytesIO();out.write(b'PWAD'+struct.pack('<II',3,12+sum(len(b) for _,b in blobs)));directory=[]
+  for n,b in blobs:directory.append(struct.pack('<II8s',out.tell(),len(b),n.encode()));out.write(b)
+@@ -17,6 +18,7 @@
+ def build(seeds=SEEDS,out=None):
+  target=Path(out or os.environ.get('NR_GENERATED_PACKAGE',str(T/'generated-depths.pk3'))).resolve();target.parent.mkdir(parents=True,exist_ok=True)
+  table=json.loads((T/'room-table-base.json').read_text());table['rooms']=table.get('rooms',{});table['schema']='nullrun-room-table/1'
++ shellrows=[];shellassets={};shellsource=Path(os.environ.get("NR_SHELL_SOURCE",str(T/"shell-assets"))).resolve()
+  start=time.monotonic();zs=[];tickcode=[];envcode=[];meta={};reverbs=[];maps={}
+  for num,seed in enumerate(seeds,61):
+   mp,side=conv.build(seed);problems=validate_udmf.validate(mp,side)
+@@ -51,6 +53,7 @@
+   zs.append(f'if(level.levelnum=={num}){{Seed={seed};'+''.join(setup)+'}')
+   tickcode.append(f'if(level.levelnum=={num}){{'+''.join(tick)+'}');envcode.append(f'if(level.levelnum=={num}){{'+''.join(envsetup)+'}')
+   meta[str(num)]={'seed':seed,'sidecar':side,'layout':lv,'atmosphere':matmeta}
++  sr,sa=room_shells.prepare(lv,side,mp,conv,shellsource);shellrows+=sr;shellassets.update(sa);meta[str(num)]['shells']=sr
+   maps[f'maps/MAP{num}.wad']=wad(udmf_io.write_text(mp))
+   outdir=target.parent/'out'/f'seed{seed:02d}';outdir.mkdir(parents=True,exist_ok=True);write(outdir/f'map{seed:02d}.udmf',udmf_io.write_text(mp));write(outdir/f'map{seed:02d}.json',json.dumps(side,indent=1))
+  mapinfo='GameInfo { AddEventHandlers="NRGenerated","NRGExitFade","NRGeneratedAcoustics" }\n'
+@@ -107,7 +110,7 @@
+  # Extend the same isolation the authored demo already has to generated maps.
+  guards={}
+  for package in json.loads((T/'load-order.json').read_text())['fork']:
+-  if package=='generated-depths.pk3':continue
++  if package in ['generated-depths.pk3','shells.pk3','stock-shells.pk3']:continue
+   with zipfile.ZipFile(T/package) as archive:
+    for name in ['feel.zs','living.zs','music.zs','hud.zs','mechanisms.zs','uzdoom/director.zs']:
+     if name in archive.namelist():guards[name]=archive.read(name).decode()
+@@ -123,7 +126,7 @@
+   for name,data in maps.items():z.writestr(name,data)
+   for name,data in guards.items():z.writestr(name,data)
+   for name,data in [('player.zs',zipfile.ZipFile(T/'combined.pk3').read('player.zs').decode().replace('level.levelnum==46||level.levelnum==48','level.levelnum==46||level.levelnum==48||(level.levelnum>=61&&level.levelnum<=63)').replace('MaxStepHeight=8','MaxStepHeight=(level.levelnum>=61&&level.levelnum<=63)?24:8')),('v5-player.zs',zipfile.ZipFile(T/'combined.pk3').read('v5-player.zs').decode().replace('level.levelnum!=48','level.levelnum!=48&&(level.levelnum<61||level.levelnum>63)').replace('level.levelnum==46||level.levelnum==48','level.levelnum==46||level.levelnum==48||(level.levelnum>=61&&level.levelnum<=63)').replace('MaxStepHeight=8','MaxStepHeight=(level.levelnum>=61&&level.levelnum<=63)?24:8')),('nrui.zs',zipfile.ZipFile(T/'combined.pk3').read('nrui.zs').decode().replace('Super.Draw(state,TicFrac);','Super.Draw(state,TicFrac);if(level.levelnum>=61&&level.levelnum<=64)return;').replace('level.levelnum==49','level.levelnum==49||(level.levelnum>=61&&level.levelnum<=64)')),('MAPINFO',mapinfo),('ZSCRIPT',zscript),('REVERBS','\n'.join(reverbs)),('room-table.json',json.dumps(table,indent=1)),('MENUDEF',menu),('title.zs',titlezs)]:z.writestr(name,data)
+- temp.replace(target);write(target.parent/'generated-metadata.json',json.dumps(meta,indent=1));write(target.parent/'room-table.json',json.dumps(table,indent=1));print(f'Built {seeds} in {time.monotonic()-start:.3f}s')
++ temp.replace(target);room_shells.emit(target.parent,shellrows,shellassets,shellsource);write(target.parent/'generated-metadata.json',json.dumps(meta,indent=1));write(target.parent/'room-table.json',json.dumps(table,indent=1));print(f'Built {seeds} in {time.monotonic()-start:.3f}s')
+ if __name__=='__main__':
+  seeds=[int(s) for s in sys.argv[2:]] if len(sys.argv)>1 and sys.argv[1]=='--seeds' else ([int(sys.argv[1])]*3 if len(sys.argv)>1 else SEEDS)
+  if len(seeds)!=3:raise ValueError('Exactly three generated map slots are required')
