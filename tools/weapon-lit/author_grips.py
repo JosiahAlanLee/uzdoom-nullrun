@@ -34,7 +34,10 @@ for kind in ['mace','model74','original']:
   pi=names[side+'_palm'];sgn=1 if side=='L' else -1
   if kind=='original':B=np.eye(3)
   else:
-   x=shaft*sgn;y=np.array([0.,1.,0.]);y-=x*np.dot(x,y);y/=np.linalg.norm(y);B=np.column_stack((x,y,np.cross(x,y)))
+   grasp_axis=direction if kind=='model74' and side=='L' else shaft
+   x=grasp_axis*sgn
+   desired_y=[0.,.65,1.] if kind=='mace' and side=='R' else [1.,.3,.6] if kind=='model74' and side=='L' else [0.,1.,0.]
+   y=np.array(desired_y);y-=x*np.dot(x,y);y/=np.linalg.norm(y);B=np.column_stack((x,y,np.cross(x,y)))
   H=np.eye(4);H[:3,:3]=4*B@AG[pi,:3,:3].T;H[:3,3]=targets[which]-(H@AG[pi]@contact)[:3];hand[side]=H
   palm_report[side]=dict(source_palm_iqm=AG[pi,:3,3].tolist(),authored_palm_u=(H@AG[pi])[:3,3].tolist(),saddle_u=(H@AG[pi]@contact)[:3].tolist(),matrix=H.tolist())
  # Fit the weapon to those authored hands, with no guessed palm coordinates.
