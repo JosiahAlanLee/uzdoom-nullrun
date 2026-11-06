@@ -23,6 +23,7 @@
 #include "common/rendering/i_modelvertexbuffer.h"
 #include "m_swap.h"
 #include "name.h"
+#include "rigidarm_ik.h"
 
 class DBoneComponents;
 
@@ -164,6 +165,8 @@ private:
 
 	TMap<FName, int> NamedAnimations;
 	TMap<FName, int> NamedJoints;
+	nr_rigid::Profile RigidArmProfile;
+	void InitRigidArmProfile();
 
 	TArray<IQMMesh> Meshes;
 	TArray<IQMTriangle> Triangles;

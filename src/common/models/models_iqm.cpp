@@ -30,6 +30,22 @@ IQMModel::IQMModel()
 {
 }
 
+void IQMModel::InitRigidArmProfile()
+{
+ auto index=[&](const char*name){auto p=NamedJoints.CheckKey(FName(name,true));return p?*p:-1;};
+ RigidArmProfile.driver=index("NR_WeaponMotion");
+ if(RigidArmProfile.driver<0)return;
+ for(int side=0;side<2;++side){const char*s=side==0?"L":"R";auto&a=RigidArmProfile.arms[side];
+  auto id=[&](const char*suffix){return index((FString(s)+suffix).GetChars());};
+  a.upper=id("_shoulder");a.elbow=id("_forearm");a.wrist=id("_wrist");a.palm=id("_palm");
+  a.centre=index(side==0?"NR_GripCentreL":"NR_GripCentreR");a.socket=index(side==0?"Att_Foregrip":"Att_Grip");a.axis=index(side==0?"NR_GripAxisL":"NR_GripAxisR");a.free=index(side==0?"NR_GripFreeL":"NR_GripFreeR");
+  if(a.upper<0||a.elbow<0||a.wrist<0||a.palm<0||a.centre<0||a.socket<0||a.axis<0)return;
+  if(Joints[a.elbow].Parent!=a.upper||Joints[a.wrist].Parent!=a.elbow||Joints[a.palm].Parent!=a.wrist||Joints[a.centre].Parent!=a.palm)return;
+ }
+ for(unsigned i=0;i<Joints.Size();++i){if(Joints[i].Parent>=int(i))return;RigidArmProfile.parents.push_back(Joints[i].Parent);}
+ RigidArmProfile.enabled=true;
+}
+
 IQMModel::~IQMModel()
 {
 }
@@ -287,7 +303,8 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 			vertexArray.Offset = reader.ReadUInt32();
 		}
 
-		return true;
+		InitRigidArmProfile();
+	return true;
 	}
 	catch (IQMReadErrorException)
 	{
@@ -742,8 +759,7 @@ const TArray<VSMatrix>* IQMModel::CalculateBonesIQMSpecialized(int frame1, int f
 		0.0f, 0.0f, 0.0f, 1.0f
 	};
 
-	for (int i = 0; i < numbones; i++)
-	{
+ auto readBone=[&](int i){
 		TRS prev;
 
 		if(precalculated)
@@ -772,21 +788,21 @@ const TArray<VSMatrix>* IQMModel::CalculateBonesIQMSpecialized(int frame1, int f
 			bone = inter < 0 ? animationFrames[offset1 + i] : InterpolateBone(prev, next , inter, invt);
 		}
 
-		if constexpr(useOut)
-		{
-			out->bones[i] = bone;
-
-			if constexpr(useIn)
-			{
-				(*in)[i].Modify(bone, time);
-			}
-
-			out->bones_with_override[i] = bone;
-		}
-		else if constexpr(useIn)
-		{
-			(*in)[i].Modify(bone, time);
-		}
+  return bone;
+ };
+ std::vector<nr_rigid::T> rigid;
+ if(RigidArmProfile.enabled){
+  rigid.resize(numbones);
+  for(int i=0;i<numbones;++i){TRS bone=readBone(i);if constexpr(useOut)out->bones[i]=bone;if constexpr(useIn)(*in)[i].Modify(bone,time);
+   rigid[i]={{bone.translation.X,bone.translation.Y,bone.translation.Z},{bone.rotation.X,bone.rotation.Y,bone.rotation.Z,bone.rotation.W},{bone.scaling.X,bone.scaling.Y,bone.scaling.Z}};
+  }
+  nr_rigid::solve(rigid,RigidArmProfile);
+ }
+ for(int i=0;i<numbones;++i){
+  TRS bone;
+  if(RigidArmProfile.enabled){auto&b=rigid[i];bone.translation=FVector3(float(b.p.x),float(b.p.y),float(b.p.z));bone.rotation=FQuaternion(float(b.q.x),float(b.q.y),float(b.q.z),float(b.q.w));bone.scaling=FVector3(float(b.s.x),float(b.s.y),float(b.s.z));}
+  else{bone=readBone(i);if constexpr(useOut)out->bones[i]=bone;if constexpr(useIn)(*in)[i].Modify(bone,time);}
+  if constexpr(useOut)out->bones_with_override[i]=bone;
 
 		VSMatrix m;
 		m.loadIdentity();
