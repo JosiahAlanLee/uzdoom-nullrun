@@ -32,7 +32,7 @@ for arg in sys.argv[1:]:
             replace(path,text)
 
     # Existing artifact diagnostics must not reintroduce an unlimited engine spawn.
-    for name in ['quick.py','verify_models.py','audio-plain.py','tests/mobs/capture_run.py']:
+    for name in ['native.py','quick.py','verify_models.py','audio-plain.py','tests/mobs/capture_run.py']:
         path=root/name
         if path.exists():
             text=path.read_text();updated=text.replace('(resource.RLIM_INFINITY,resource.RLIM_INFINITY)','(12*1024**3,12*1024**3)')
