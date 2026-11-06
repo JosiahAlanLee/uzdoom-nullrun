@@ -24,7 +24,7 @@ def weapon_changes(s):
    double fold=1-DepthScale;SetNamedBoneRotation('NR_WallTuck',Quat.FromAngles(VMYaw,0,-VMPitch)*Quat.AxisAngle((0,1,0),VMRoll)*Quat.AxisAngle((1,0,0),45*fold),SB_ADD,1);SetNamedBoneTranslation('NR_WallTuck',(Position,-Recoil+SafeForward-2.5*fold,ModelZ-2*fold),SB_ADD,1);
   }else{SetNamedBoneScaling('VM_root',(DepthScale,DepthScale,DepthScale),SB_REPLACE,0);ClearNamedBoneRotation('NR_WallTuck');ClearNamedBoneTranslation('NR_WallTuck');}''')
  old="SetNamedBoneTranslation('L_forearm',(0,push,Work*LoopWeaponFeel.C('work_effort_u')),SB_ADD,1);SetNamedBoneRotation('L_forearm',Quat.FromAngles(0,0,Work*LoopWeaponFeel.C('work_roll_deg')),SB_ADD,1);"
- new="if(NRRigidSkeletons.Enabled(self)){ClearNamedBoneTranslation('L_forearm');SetNamedBoneRotation('L_shoulder',Quat.AxisAngle((1,0,0),push*8/30*57.2958),SB_ADD,1);}else{"+old+"}"
+ new="if(NRRigidSkeletons.Enabled(self)){ClearNamedBoneTranslation('L_forearm');SetNamedBoneRotation('L_shoulder',Quat.AxisAngle((1,0,0),push*8/18*57.2958),SB_ADD,1);}else{"+old+"}"
  if 'double GunDip' in s:
   s=s.replace("SetNamedBoneTranslation('Transit_body',(0,0,GunDip),SB_ADD,1);","SetNamedBoneTranslation('Transit_body',(0,0,GunDip),SB_ADD,1);if(NRRigidSkeletons.Enabled(self))SetNamedBoneScaling('NR_GripFreeR',handsOnly||GunDip<-.01?(1,1,1):(0,0,0),SB_REPLACE,1);")
  assert old in s;s=s.replace(old,new).replace("}else{ClearNamedBoneTranslation('L_forearm');", "}else{ClearNamedBoneRotation('L_shoulder');ClearNamedBoneTranslation('L_forearm');");s=s.replace('NRRigidSkeletons.Enabled(self)',"(CVar.GetCVar('nr_rigid_skeletons').GetBool()||GetClassName()=='LoopTransitErgo')");return s
@@ -45,8 +45,12 @@ def overlay(d):
  s=d['weapon-variants.zs'].decode();base=s[:s.index('\nclass LoopMagMaceSprite')];ergo=('class LoopTransitErgo:LoopTransit74 {\n'+base[base.index(' States {'):]).replace('NV74','NV75')
  # Inspect animates the weapon on its socket; it does not interrupt service/fire.
  ergo=ergo.replace('Inspect:\n Fidget1:',"Inspect:NV75 A 0 {let w=player.ReadyWeapon;if(w)w.SetAnimation('INSPECT',interpolateTics:2);}\n NV75 A 28;NV75 A 0 {let w=player.ReadyWeapon;if(w)w.SetAnimation('HOLD',interpolateTics:3,flags:SAF_LOOP);}\n Goto Ready;\n Fidget1:")
+ ergo_input="""
+ override void NetworkProcess(ConsoleEvent e){if(e.Name!='nr_weapon_inspect')return;let p=LoopPlayer(players[e.Player].mo);let w=LoopTransitErgo(players[e.Player].ReadyWeapon);if(!p||!w||p.ActionLocked()||!w.CanFire()||w.ServiceUntil>0||w.ViewPose!='HOLD')return;if(level.time-w.CycleAt<max(1,int(LoopWeaponFeel.C('fire_cycle_tics'))))return;p.player.SetPSprite(PSP_WEAPON,w.FindState('Inspect'));Console.PrintfEx(PRINT_LOG|PRINT_NONOTIFY,"NR_WEAPON_INSPECT tic=%d class=%s",level.time,w.GetClassName());}
+"""
  s=base+'\n'+ergo+s[len(base):];s=s.replace('class NRWeaponVariants:EventHandler {','class NRWeaponVariants:EventHandler {\n static Name TransitName(){int v=CVar.GetCVar("nr_transit_model").GetInt();return v==2?\'LoopTransit74\':v==3?\'LoopTransitErgo\':\'LoopTransit\';}')
- s=s.replace('bool model74=CVar.GetCVar("nr_transit_model").GetInt()==2;Name wanted=model74?\'LoopTransit74\':\'LoopTransit\';','Name wanted=TransitName();');d['weapon-variants.zs']=s.encode()
+ s=s.replace('bool model74=CVar.GetCVar("nr_transit_model").GetInt()==2;Name wanted=model74?\'LoopTransit74\':\'LoopTransit\';','Name wanted=TransitName();');s=s.replace('class NRWeaponVariants:EventHandler {','class NRWeaponVariants:EventHandler {'+ergo_input);d['weapon-variants.zs']=s.encode()
+ d['KEYCONF']+=b'\naddslotdefault 2 LoopTransit74\naddslotdefault 2 LoopTransitErgo\nalias nr_weapon_inspect \"netevent nr_weapon_inspect\"\naddkeysection \"Null Run weapons\" NRWeaponKeys\naddmenukey \"Inspect ergonomic Transit\" nr_weapon_inspect\ndefaultbind i nr_weapon_inspect\n'
  # New skinning is default. Preserve all r3 model files and offer old weights/animations explicitly.
  d['ZSCRIPT']+=b'\n#include "rigid-skeletons.zs"\n'
  d['rigid-skeletons.zs']=b'''class NRRigidSkeletons:EventHandler {
@@ -103,7 +107,7 @@ for dest,src in [(T/'fork-runtime/uzdoom',O/'build/uzdoom'),(T/'runtime-binary/u
  import subprocess
  subprocess.run(['/home/echevarian/dev/shared/codex/e1-flatuv-20261103/patch-tools/bin/patchelf','--set-rpath','$ORIGIN/lib' if 'fork-runtime' in str(dest) else '$ORIGIN/../stock-lib',str(tmp)],check=True);links=dest.stat().st_nlink;os.replace(tmp,dest);changes.append(dict(path=str(dest.relative_to(T)),previous_links=links))
 # Match the compiler's runtime without bundling audio/Pulse libraries.
-for name in ['libstdc++.so.6','libgcc_s.so.1']:
+for name in ['libstdc++.so.6','libgcc_s.so.1','libvpx.so.12']:
  src=T/'fork-runtime/lib'/name;dest=T/'stock-lib'/name
  if src.exists():replace(dest,src.read_bytes())
 (O/'PACKAGE-WRITES.json').write_text(json.dumps(changes,indent=2))

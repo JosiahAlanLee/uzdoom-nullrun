@@ -9,7 +9,7 @@ from iqm_tools import globals_,matrix
 from rig_math import *
 from fit_fingers import fit
 from ergonomic import build
-O=Path(sys.argv[1]);B=O.parent/'mace-r3';profiles=json.loads((O.parent/'weapons-r2/GRIP-DERIVATION.json').read_text());U=30.;F=12.9599965858463;SUB=4
+O=Path(sys.argv[1]);B=O.parent/'mace-r3';profiles=json.loads((O.parent/'weapons-r2/GRIP-DERIVATION.json').read_text());U=18.;F=12.9599965858463;SUB=4
 S={s:np.array([-14 if s=='L' else 14,15.,-30.]) for s in ['L','R']};allreports=[]
 base_mace=json.loads((B/'mace-combined.json').read_text());mids={q['name']:i for i,q in enumerate(base_mace['joints'])};mh=next(x['first_frame'] for x in base_mace['animations'] if x['name']=='HOLD');mg=globals_(base_mace,mh)
 for kind in (sys.argv[2:] or ['mace','original','model74','ergonomic']):
@@ -73,7 +73,7 @@ for kind in (sys.argv[2:] or ['mace','original','model74','ergonomic']):
   for typ,parent in [('Centre',ids[side+'_palm']),('Axis',ids['Att_Foregrip' if side=='L' else 'Att_Grip']),('Free',0)]:
    tags[side][typ]=len(joints);joints.append(dict(name='NR_Grip'+typ+side,parent=parent,trs=[]))
  wall_tuck=len(joints);joints.append(dict(name='NR_WallTuck',parent=0,trs=[]));joints[driver]['parent']=wall_tuck
- root=oldbg[0].copy();old_anchor=oldhold[ids.get('Transit_body',ids.get('Haft_Body',0))];newframes=[];animations=[];max_shift=0.;pole_last={};fit_rows=[]
+ root=oldbg[0].copy();old_anchor=oldhold[ids.get('Transit_body',ids.get('Haft_Body',0))];newframes=[];animations=[];max_shift=0.;pole_last={};fit_rows=[];solve_cache={}
  def sample(fi,fj,t):
   f=np.array(old['frames'][fi]);b=np.array(old['frames'][fj]);q=f[:,3:7].copy();qq=b[:,3:7].copy();dot=(q*qq).sum(1);qq[dot<0]*=-1;dot=np.abs(dot).clip(-1,1);th=np.arccos(dot);st=np.sin(th);weight=np.where(st>1e-6,np.sin((1-t)*th)/np.maximum(st,1e-12),1-t);wb=np.where(st>1e-6,np.sin(t*th)/np.maximum(st,1e-12),t);qt=q*weight[:,None]+qq*wb[:,None];qt/=np.maximum(np.linalg.norm(qt,axis=1)[:,None],1e-12);ff=f*(1-t)+b*t;ff[:,3:7]=qt
   g=[]
@@ -100,13 +100,22 @@ for kind in (sys.argv[2:] or ['mace','original','model74','ergonomic']):
   def residual(x):
    hs,wr,ww=rolled(x);out=list(x[:3]*.025)+list(x[3:]*.08)
    for side in ['L','R']:
-    angle,d=min_flex(S[side],ww[side]+x[:3],hs[side][:3,1]);out.extend([max(0,d-(U+F-.08))*100,max(0,(U-F+.08)-d)*100,max(0,angle-51)*5])
+    if side=='L' and label in ['GRAB','REPAIR','SERVICE']:continue
+    angle,d=min_flex(S[side],ww[side]+x[:3],hs[side][:3,1],U,F);out.extend([max(0,d-(U+F-.08))*100,max(0,(U-F+.08)-d)*100,max(0,angle-51)*5])
    return out
   limits=[np.radians(85 if kind=='mace' else 40),np.radians(85 if kind=='mace' else .0001)]
   if label in ['GRAB','REPAIR','SERVICE']:limits=[.000001,.000001]
   zero=np.zeros(5);rr=np.array(residual(zero))[5:]
-  sol=zero if max(rr)<.00001 else least_squares(residual,zero,bounds=([-200]*3+[-x for x in limits],[200]*3+limits),max_nfev=160,ftol=1e-8).x
-  hs,wr,ww=rolled(sol);return hs,wr,ww,sol[:3]
+  sol=zero if max(rr)<.00001 else least_squares(residual,solve_cache.get(label,zero),bounds=([-200]*3+[-x for x in limits],[200]*3+limits),max_nfev=160,ftol=1e-8).x
+  solve_cache[label]=sol.copy();hs,wr,ww=rolled(sol);shift=sol[:3].copy()
+  # Project any residual numerical reach error without scaling a segment.
+  for _ in range(64):
+   worst=0.
+   for side in ['L','R']:
+    if side=='L' and label in ['GRAB','REPAIR','SERVICE']:continue
+    v=ww[side]+shift-S[side];d=np.linalg.norm(v);delta=np.clip(d,abs(U-F)+.01,U+F-.01)-d;shift+=unit(v)*delta;worst=max(worst,abs(delta))
+   if worst<1e-7:break
+  return hs,wr,ww,shift
 
  def pose(g,label):
   nonlocal_dummy=0
@@ -123,7 +132,16 @@ for kind in (sys.argv[2:] or ['mace','original','model74','ergonomic']):
   elif kind!='mace' and 'Foregrip_Pump' in ids:
    gg[ids['Att_Foregrip']]=g[ids['Foregrip_Pump']]@np.linalg.inv(oldhold[ids['Foregrip_Pump']])@oldhold[ids['Att_Foregrip']];gg[ids['Att_Foregrip']][:3,3]+=shift
   for side in ['L','R']:
-   ei=ids[side+'_forearm'];wi=ids[side+'_wrist'];pi=ids[side+'_palm'];h=hands[side];w=ww[side]+shift;e,ur,fr,angle,d=arm(S[side],w,h[:3,1],h[:3,0],g[ei,:3,3],U,F)
+   ei=ids[side+'_forearm'];wi=ids[side+'_wrist'];pi=ids[side+'_palm'];h=hands[side];w=ww[side]+shift
+   free=side=='L' and label in ['GRAB','REPAIR','SERVICE']
+   if free:
+    v=w-S[side];w=S[side]+unit(v)*np.clip(np.linalg.norm(v),abs(U-F)+.08,U+F-.08)
+   e,ur,fr,angle,d=arm(S[side],w,h[:3,1],h[:3,0],g[ei,:3,3],U,F)
+   if free and angle>55:
+    axis=np.cross(h[:3,1],fr[:,1])
+    if np.linalg.norm(axis)<1e-7:axis=h[:3,0]
+    h[:3,:3]=Rotation.from_rotvec(unit(axis)*np.radians(angle-55)) .as_matrix()@h[:3,:3]
+    wr[side]=h[:3,:3]@np.linalg.inv(handlocal[pi][:3,:3]);e,ur,fr,angle,d=arm(S[side],w,h[:3,1],h[:3,0],g[ei,:3,3],U,F)
    if d>U+F+.001 or d<abs(U-F)-.001:raise ValueError((kind,label,'unreachable',d,shift))
    gg[ids[side+'_shoulder']]=rigid(ur,S[side]);gg[ei]=rigid(fr,e);gg[wi]=rigid(wr[side],w)
    for bi in handlocal:
