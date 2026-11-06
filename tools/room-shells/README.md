@@ -92,3 +92,9 @@ allocator now searches all fifteen unordered pairs and retains the fifteen-pair
 failure guard. `chladni-baseline-profiles.json`, extracted unchanged from the
 r2 shells package, reserves inherited room figures before new rooms are
 assigned. This preserves all earlier m/n figures while adding new screens.
+
+Albedo emits the complete unlit Principled Base Color graph during baking.
+Diffuse-color contribution is not a valid metal albedo: a fully metallic known
+color bakes black through that pass. A retained 16×16 CPU negative control
+proves the distinction. Roughness/metallic, normals and AO keep their dedicated
+passes; specular is derived afterwards. This avoids darkening metals twice.
