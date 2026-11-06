@@ -30,9 +30,9 @@ for product,kind,api,num,seconds in cases:
  name=f'{product}-{kind}-{api}-{num}';prior=O/'cap-results'/name/'result.json'
  if prior.exists() and json.loads(prior.read_text()).get('pass'):rows.append(json.loads(prior.read_text()));continue
  T=(O if product=='screens' else O.parent/'magmace-lit-r1')/'trial';root=O/'cap-results'/name;root.mkdir(parents=True,exist_ok=True)
- with Path('/home/echevarian/dev/shared/GPU-HEAVY.lock').open('a') as lock:
+ with (os.fdopen(os.dup(int(os.environ['OSC_GPU_LOCK_FD'])),'a') if os.environ.get('OSC_GPU_LOCK_FD') else Path('/home/echevarian/dev/shared/GPU-HEAVY.lock').open('a')) as lock:
   while True:
-   while PLAY.exists():time.sleep(60)
+   while PLAY.exists():fcntl.flock(lock,fcntl.LOCK_UN);time.sleep(60)
    fcntl.flock(lock,fcntl.LOCK_EX)
    if not PLAY.exists():break
    fcntl.flock(lock,fcntl.LOCK_UN)
