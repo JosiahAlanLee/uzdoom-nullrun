@@ -4,7 +4,7 @@ resource.setrlimit(resource.RLIMIT_AS,(8*1024**3,resource.getrlimit(resource.RLI
 O=Path(os.environ.get("NR_CAP_ROOT",str(Path(__file__).resolve().parent)));sys.path.insert(0,str(O));from safe_artifacts import atomic_text
 PLAY=Path('/home/echevarian/dev/shared/PLAYTEST-IN-PROGRESS');CAP=12*1024**3
 zs='''version "4.15.1"
-class CapObserver:StaticEventHandler {override void WorldTick(){if(level.time%35!=0)return;let p=players[0].mo;if(p)Console.PrintfEx(PRINT_LOG|PRINT_NONOTIFY,"CAP_TIC tic=%d map=%d hp=%d x=%.2f y=%.2f",level.time,level.levelnum,p.health,p.Pos.X,p.Pos.Y);}}
+class CapObserver:StaticEventHandler {override void WorldTick(){if(level.time%35!=0)return;let p=players[0].mo;let cv=CVar.GetCVar("nr_chladni");if(p)Console.PrintfEx(PRINT_LOG|PRINT_NONOTIFY,"CAP_TIC tic=%d map=%d hp=%d x=%.2f y=%.2f screens=%d",level.time,level.levelnum,p.health,p.Pos.X,p.Pos.Y,cv?cv.GetBool():false);}}
 '''
 fixture=O/'cap-observer.pk3'
 if not fixture.exists():
