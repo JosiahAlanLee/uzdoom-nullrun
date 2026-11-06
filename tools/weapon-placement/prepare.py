@@ -1,4 +1,4 @@
-import os,sys,shutil,json
+import os,sys,shutil,json,subprocess
 from pathlib import Path
 R=Path('/home/echevarian/dev/shared/codex/nullrun-combined-20261104');B=R/'mace-r3b';O=R/'mace-r3c';O.mkdir(exist_ok=True)
 def clone(src,dst):
@@ -15,11 +15,15 @@ def clone(src,dst):
   else:os.link(p.resolve(),q)
 for n in ['trial','live']:clone(B/n,O/n)
 for n in ['evidence','review','tests/mobs']: (O/n).mkdir(exist_ok=True,parents=True)
-for n in ['prepare-capture.py','safeio.py','safe_artifacts.py','swing-lab.pk3']:
- shutil.copy2(B/n,O/n)
+def copy(src,dst):
+ before=dst.stat().st_nlink if dst.exists() else 0;q=dst.with_name(dst.name+'.r3c-stage');shutil.copy2(src,q);os.replace(q,dst)
+for n in ['prepare-capture.py','safeio.py','safe_artifacts.py','vulkan.py','audio-plain.py','audio-window.sh']:
+ copy(B/n,O/n)
+copy(Path(__file__).resolve().parent/'record.py',O/'record.py')
+subprocess.run([sys.executable,'-B',str(Path(__file__).resolve().parent/'fixtures.py'),str(O)],check=True)
 for p in (B/'tests/mobs').iterdir():
- if p.is_file():shutil.copy2(p,O/'tests/mobs'/p.name)
-shutil.copy2(Path(__file__).resolve().parent/'reference-fit.json',O/'FIT.json')
+ if p.is_file():copy(p,O/'tests/mobs'/p.name)
+copy(Path(__file__).resolve().parent/'reference-fit.json',O/'FIT.json')
 for k in ['armature','visitor','occluder']:
  os.link(B/(k+'-grip.iqm'),O/(k+'-grip.iqm')) if not (O/(k+'-grip.iqm')).exists() else None
 # Preserve launcher bytes except absolute paths pointing at the old live chain.

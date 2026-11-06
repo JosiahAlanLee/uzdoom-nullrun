@@ -3,7 +3,7 @@
 This job retargets the mace-r3b assemblies to the weapons-r2 camera framing.
 It changes the held assembly, preserving anatomical bone lengths, shoulder
 origins, all animation names/counts/rates, triangles, weights and UVs. Every mesh
-piece retains its bone-local shape. The60u torso sleeves and their below-frame
+piece retains its bone-local shape. The 60u torso sleeves and their below-frame
 cuts remain anchored; neither the torso nor shoulders is lowered. Native IK
 seats both palms on their sockets after interpolation. The bind pose is solved
 as well. Model74's support contact moves0.713601u backward along the existing
@@ -36,7 +36,8 @@ axes before solving in HUD units and bounds the support contact within the pump.
 The fit is then checked against actual rendered pixel masks, not accepted merely
 from joint projection. `idpass.py`, `measure-render.py` and `analyze.py` supply
 those independent render checks. `placement-report.py` also samples the actual
-lit ergonomic skin through that visibility mask. That specific material test is
+lit ergonomic skin through that visibility mask, with the lamp off under sector
+light192. That specific material test is
 not a video/global-luminance or safety run.
 
 Every package is replaced by staged write and rename, recording its old link
