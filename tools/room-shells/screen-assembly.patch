@@ -35,7 +35,7 @@
   def spawn(name,cmd,e=None,cwd=None,pipe=False):
    f=(run/(name+'.log')).open('w');logs.append(f)
 -  proc=subprocess.Popen(cmd,cwd=cwd or run,env=e or env,stdin=subprocess.PIPE if pipe else subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT,start_new_session=True,text=True,bufsize=1,pass_fds=((int(os.environ['OSC_GPU_LOCK_FD']),) if os.environ.get('OSC_GPU_LOCK_FD') else ()))
-+  proc=subprocess.Popen(cmd,preexec_fn=(lambda:resource.setrlimit(resource.RLIMIT_AS,(resource.RLIM_INFINITY,resource.RLIM_INFINITY))) if name=="game" else None,cwd=cwd or run,env=e or env,stdin=subprocess.PIPE if pipe else subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT,start_new_session=True,text=True,bufsize=1,pass_fds=((int(os.environ['OSC_GPU_LOCK_FD']),) if os.environ.get('OSC_GPU_LOCK_FD') else ()))
++  proc=subprocess.Popen(cmd,preexec_fn=(lambda:resource.setrlimit(resource.RLIMIT_AS,(12*1024**3,12*1024**3))) if name=="game" else None,cwd=cwd or run,env=e or env,stdin=subprocess.PIPE if pipe else subprocess.DEVNULL,stdout=f,stderr=subprocess.STDOUT,start_new_session=True,text=True,bufsize=1,pass_fds=((int(os.environ['OSC_GPU_LOCK_FD']),) if os.environ.get('OSC_GPU_LOCK_FD') else ()))
    children.append((name,proc));return proc
   def wait(fn,seconds=120):
    end=time.monotonic()+seconds
