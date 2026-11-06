@@ -7,7 +7,7 @@ from scipy.spatial.transform import Rotation,Slerp
 from iqm_tools import load
 O=Path(sys.argv[1]);results=[]
 for kind in ['mace','original','model74','ergonomic']:
- a=load(O/(kind+'-grip.iqm'));ids={q['name']:i for i,q in enumerate(a['joints'])};f=np.array(a['frames']);samples=[]
+ a=load(O/(kind+'-grip.iqm'));ids={q['name']:i for i,q in enumerate(a['joints'])};f=np.array(a['frames']);samples=[(len(f),len(f),0)];f=np.concatenate([f,np.array([[j['trs'] for j in a['joints']]])],axis=0)
  for anim in a['animations']:
   for k in range(anim['num_frames']):
    i=anim['first_frame']+k;samples.append((i,i,0))
