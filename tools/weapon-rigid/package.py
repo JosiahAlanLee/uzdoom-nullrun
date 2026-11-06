@@ -11,6 +11,23 @@ def rewrite(p,fn):
  with zipfile.ZipFile(tmp,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
   for n,b in d.items():z.writestr(n,b)
  links=p.stat().st_nlink;os.replace(tmp,p);changes.append(dict(path=p.name,previous_links=links,sha256=hashlib.file_digest(p.open('rb'),'sha256').hexdigest()))
+def weapon_changes(s):
+ # Ergonomic muzzle and sight mounts derive from the supplied authoring sockets.
+ fit=next(x for x in json.loads((O/'RIG-FIT.json').read_text()) if x['weapon']=='ergonomic')
+ for method,socket in [('LitMuzzle','Att_Muzzle'),('LitLamp','Att_Sight')]:
+  point=fit['held_sockets'][socket];point=[point[0]/8,(point[1]-35.2)/8,(point[2]+15.2)/8]
+  literal='('+','.join('%.9f'%v for v in point)+')'
+  s=s.replace('Vector3 '+method+'(){return',"Vector3 "+method+"(){if(GetClassName()=='LoopTransitErgo')return "+literal+";return")
+ s=s.replace("SetNamedBoneRotation('VM_root',Quat.FromAngles(VMYaw,0,-VMPitch)*Quat.AxisAngle((0,1,0),VMRoll),SB_ADD,1);","if(NRRigidSkeletons.Enabled(self))ClearNamedBoneRotation('VM_root');else SetNamedBoneRotation('VM_root',Quat.FromAngles(VMYaw,0,-VMPitch)*Quat.AxisAngle((0,1,0),VMRoll),SB_ADD,1);").replace("SetNamedBoneTranslation('VM_root',(Position,-Recoil+SafeForward,ModelZ),SB_ADD,1);","if(NRRigidSkeletons.Enabled(self))ClearNamedBoneTranslation('VM_root');else SetNamedBoneTranslation('VM_root',(Position,-Recoil+SafeForward,ModelZ),SB_ADD,1);");s=s.replace("SetNamedBoneScaling('VM_root',(DepthScale,DepthScale,DepthScale),SB_REPLACE,0);",'''if(NRRigidSkeletons.Enabled(self)){
+   SetNamedBoneScaling('VM_root',(1,1,1),SB_REPLACE,0);
+   double fold=1-DepthScale;SetNamedBoneRotation('NR_WallTuck',Quat.FromAngles(VMYaw,0,-VMPitch)*Quat.AxisAngle((0,1,0),VMRoll)*Quat.AxisAngle((1,0,0),45*fold),SB_ADD,1);SetNamedBoneTranslation('NR_WallTuck',(Position,-Recoil+SafeForward-2.5*fold,ModelZ-2*fold),SB_ADD,1);
+  }else{SetNamedBoneScaling('VM_root',(DepthScale,DepthScale,DepthScale),SB_REPLACE,0);ClearNamedBoneRotation('NR_WallTuck');ClearNamedBoneTranslation('NR_WallTuck');}''')
+ old="SetNamedBoneTranslation('L_forearm',(0,push,Work*LoopWeaponFeel.C('work_effort_u')),SB_ADD,1);SetNamedBoneRotation('L_forearm',Quat.FromAngles(0,0,Work*LoopWeaponFeel.C('work_roll_deg')),SB_ADD,1);"
+ new="if(NRRigidSkeletons.Enabled(self)){ClearNamedBoneTranslation('L_forearm');SetNamedBoneRotation('L_shoulder',Quat.AxisAngle((1,0,0),push*8/30*57.2958),SB_ADD,1);}else{"+old+"}"
+ if 'double GunDip' in s:
+  s=s.replace("SetNamedBoneTranslation('Transit_body',(0,0,GunDip),SB_ADD,1);","SetNamedBoneTranslation('Transit_body',(0,0,GunDip),SB_ADD,1);if(NRRigidSkeletons.Enabled(self))SetNamedBoneScaling('NR_GripFreeR',handsOnly||GunDip<-.01?(1,1,1):(0,0,0),SB_REPLACE,1);")
+ assert old in s;s=s.replace(old,new).replace("}else{ClearNamedBoneTranslation('L_forearm');", "}else{ClearNamedBoneRotation('L_shoulder');ClearNamedBoneTranslation('L_forearm');");s=s.replace('NRRigidSkeletons.Enabled(self)',"(CVar.GetCVar('nr_rigid_skeletons').GetBool()||GetClassName()=='LoopTransitErgo')");return s
+
 def overlay(d):
  with zipfile.ZipFile(B/'magmace-lit.pk3') as z:d.clear();d.update({n:z.read(n) for n in z.namelist()})
  for kind in ['mace','original','model74','ergonomic']:d['models/weaponlit/rigid/'+kind+'.iqm']=(O/(kind+'-grip.iqm')).read_bytes()
@@ -33,6 +50,7 @@ def overlay(d):
  d['ZSCRIPT']+=b'\n#include "rigid-skeletons.zs"\n'
  d['rigid-skeletons.zs']=b'''class NRRigidSkeletons:EventHandler {
  static bool Enabled(Actor a){return CVar.GetCVar("nr_rigid_skeletons").GetBool()||a is 'LoopTransitErgo';}
+ Array<Actor> LegacySeen;
  bool Initialized,Previous;
  override void WorldTick(){bool now=CVar.GetCVar("nr_rigid_skeletons").GetBool();
   if(!Initialized||now!=Previous){let it=ThinkerIterator.Create('Actor');Actor a;while(a=Actor(it.Next())){
@@ -40,7 +58,10 @@ def overlay(d):
    if(a.GetClassName()=='LoopMagMace')file="mace.iqm";else if(a.GetClassName()=='LoopTransit')file="original.iqm";else if(a.GetClassName()=='LoopTransit74')file="model74.iqm";
    if(file!=""&&!now){a.A_ChangeModel('',modelpath:oldPath,model:file,animationpath:oldPath,animation:file);a.SetAnimation('HOLD',flags:SAF_LOOP);}
    else if(file!=""&&Initialized&&now){a.A_ChangeModel('',modelpath:fixedPath,model:file,animationpath:fixedPath,animation:file);a.SetAnimation('HOLD',flags:SAF_LOOP);}
-  }Initialized=true;Previous=now;}
+  }LegacySeen.Clear();Initialized=true;Previous=now;}
+  // Inventory actors may be spawned after map initialization. Apply comparison
+  // models once when they first become ready, without resetting every tic.
+  if(!now)for(int i=0;i<MAXPLAYERS;i++)if(playeringame[i]&&players[i].ReadyWeapon){let a=players[i].ReadyWeapon;if(LegacySeen.Find(a)<LegacySeen.Size())continue;LegacySeen.Push(a);String file="";if(a.GetClassName()=='LoopMagMace')file="mace.iqm";else if(a.GetClassName()=='LoopTransit')file="original.iqm";else if(a.GetClassName()=='LoopTransit74')file="model74.iqm";if(file!=""){a.A_ChangeModel('',modelpath:"models/weaponlit",model:file,animationpath:"models/weaponlit",animation:file);a.SetAnimation('HOLD',flags:SAF_LOOP);}}
  }
 }
 '''
@@ -56,17 +77,13 @@ def overlay(d):
     with zipfile.ZipFile(B/pkg) as z:
      if path in z.namelist():old=z.read(path)
    if old is not None:d['models/rigid-legacy/'+path]=old;d[path]=(O/(kind+'-grip.iqm')).read_bytes()
+ d['mace-r3-arms.zs']=d['mace-r3-arms.zs'].replace(b"w.SetNamedBoneScaling('NR_SleeveL'",b"w.SetNamedBoneScaling('NR_BodyL',s,SB_REPLACE,0);w.SetNamedBoneScaling('NR_BodyR',s,SB_REPLACE,0);w.SetNamedBoneScaling('NR_SleeveL'")
+ d['weapon.zs']=weapon_changes(d['weapon.zs'].decode()).encode()
  d['MACE-R3B-CREDITS.txt']=b'Ergonomic original Transit: Argon, supplied by Claude, GPL-3. Rigid-chain retarget, grip constraints and sleeves: Codex. Original v3 rig and all source skins/actions retained.\n'
 rewrite(T/'magmace-lit.pk3',overlay)
 def loop(d):
  with zipfile.ZipFile(B/'loop-logic-v3.pk3') as z:d.clear();d.update({n:z.read(n) for n in z.namelist()})
- s=d['weapon.zs'].decode();s=s.replace("SetNamedBoneRotation('VM_root',Quat.FromAngles(VMYaw,0,-VMPitch)*Quat.AxisAngle((0,1,0),VMRoll),SB_ADD,1);","if(NRRigidSkeletons.Enabled(self))ClearNamedBoneRotation('VM_root');else SetNamedBoneRotation('VM_root',Quat.FromAngles(VMYaw,0,-VMPitch)*Quat.AxisAngle((0,1,0),VMRoll),SB_ADD,1);").replace("SetNamedBoneTranslation('VM_root',(Position,-Recoil+SafeForward,ModelZ),SB_ADD,1);","if(NRRigidSkeletons.Enabled(self))ClearNamedBoneTranslation('VM_root');else SetNamedBoneTranslation('VM_root',(Position,-Recoil+SafeForward,ModelZ),SB_ADD,1);");s=s.replace("SetNamedBoneScaling('VM_root',(DepthScale,DepthScale,DepthScale),SB_REPLACE,0);",'''if(NRRigidSkeletons.Enabled(self)){
-   SetNamedBoneScaling('VM_root',(1,1,1),SB_REPLACE,0);
-   double fold=1-DepthScale;SetNamedBoneRotation('NR_WallTuck',Quat.FromAngles(VMYaw,0,-VMPitch)*Quat.AxisAngle((0,1,0),VMRoll)*Quat.AxisAngle((1,0,0),45*fold),SB_ADD,1);SetNamedBoneTranslation('NR_WallTuck',(Position,-Recoil+SafeForward-2.5*fold,ModelZ-2*fold),SB_ADD,1);
-  }else{SetNamedBoneScaling('VM_root',(DepthScale,DepthScale,DepthScale),SB_REPLACE,0);ClearNamedBoneRotation('NR_WallTuck');ClearNamedBoneTranslation('NR_WallTuck');}''')
- old="SetNamedBoneTranslation('L_forearm',(0,push,Work*LoopWeaponFeel.C('work_effort_u')),SB_ADD,1);SetNamedBoneRotation('L_forearm',Quat.FromAngles(0,0,Work*LoopWeaponFeel.C('work_roll_deg')),SB_ADD,1);"
- new="if(NRRigidSkeletons.Enabled(self)){ClearNamedBoneTranslation('L_forearm');SetNamedBoneRotation('L_shoulder',Quat.AxisAngle((1,0,0),push*8/30*57.2958),SB_ADD,1);}else{"+old+"}"
- assert old in s;s=s.replace(old,new).replace("}else{ClearNamedBoneTranslation('L_forearm');", "}else{ClearNamedBoneRotation('L_shoulder');ClearNamedBoneTranslation('L_forearm');");s=s.replace('NRRigidSkeletons.Enabled(self)',"(CVar.GetCVar('nr_rigid_skeletons').GetBool()||GetClassName()=='LoopTransitErgo')");d['weapon.zs']=s.encode()
+ d['weapon.zs']=weapon_changes(d['weapon.zs'].decode()).encode()
 rewrite(T/'loop-logic-v3.pk3',loop)
 # Start with the selected gun rather than swapping a visible old model after spawn.
 for p in T.glob('*.pk3'):

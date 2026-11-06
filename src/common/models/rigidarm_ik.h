@@ -59,7 +59,11 @@ inline void solve(std::vector<T>&local,const Profile&p){
  }
  if(len(shift)>1e-9){int parent=p.parents[p.driver];V v=parent<0?shift:g[parent].q.inv().rotate(shift);V s=parent<0?V{1,1,1}:g[parent].s;local[p.driver].p=local[p.driver].p+V{v.x/s.x,v.y/s.y,v.z/s.z};globals(local,p.parents,g);}
  for(int side=0;side<2;++side){const auto&a=p.arms[side];auto&t=targets[side];if(!t.active)continue;V w=t.wrist+shift*t.weight;V n=unit(w-t.shoulder);double d=std::clamp(len(w-t.shoulder),std::abs(t.U-t.F)+1e-7,t.U+t.F-1e-7);double aa=(t.U*t.U-t.F*t.F+d*d)/(2*d),rr=std::sqrt(std::max(0.,t.U*t.U-aa*aa));V c=t.shoulder+n*aa;
-  V pref=g[a.elbow].p-c;pref=unit(pref-n*dot(pref,n));V py=t.palm.rotate({0,1,0});V yp=py-n*dot(py,n);double plen=len(yp);V opt=plen>1e-7?-yp/plen:pref;
+  // Stable outward/downward elbow pole in the anchored torso frame. The old
+  // ready-pose pole can bring the elbow toward the eye during a weapon swap.
+  int torso=p.parents[a.upper];Q torsoQ=torso<0?Q{}:g[torso].q;
+  V pole=t.shoulder+torsoQ.rotate({(side==0?-1.:1.)*t.U,0,-t.U*.35});
+  V pref=pole-c;pref=unit(pref-n*dot(pref,n));V py=t.palm.rotate({0,1,0});V yp=py-n*dot(py,n);double plen=len(yp);V opt=plen>1e-7?-yp/plen:pref;
   double A=(d-aa)*dot(n,py)/t.F,B=rr*plen/t.F;
   if(B>1e-8){double limit=(std::cos(55.*3.141592653589793/180)-A)/B;
    if(dot(pref,opt)<limit){if(limit>=1)pref=opt;else{double cc=std::clamp(limit,-1.,1.);V tangent=pref-opt*dot(pref,opt);if(len(tangent)<1e-7)tangent=unit(cross(n,opt));else tangent=unit(tangent);pref=opt*cc+tangent*std::sqrt(1-cc*cc);}}
