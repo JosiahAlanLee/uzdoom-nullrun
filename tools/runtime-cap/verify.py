@@ -103,3 +103,6 @@ for product,kind,api,num,seconds in cases:
   result['pass']=result.pop('pass_');atomic_text(root/'result.json',json.dumps(result,indent=2));atomic_text(root/'samples.json',json.dumps(samples));rows.append(result);atomic_text(O/'CAP-RESULTS.json',json.dumps(rows,indent=2));print('RESULT',json.dumps(result),flush=True)
   if not result['pass']:print('FAILURE EVIDENCE',root,flush=True)
  time.sleep(.5)
+
+atomic_text(O/'CAP-RESULTS.json',json.dumps(rows,indent=2))
+raise SystemExit(0 if all(row['pass'] for row in rows) else 1)
