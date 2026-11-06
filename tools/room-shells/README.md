@@ -1,26 +1,94 @@
-# Fitted generated-room shells
+# Fitted, baked generated-room shells
 
-Build-time placement tooling for the demo v1.4 generator. StaticArchitecture remains unchanged from commit6c25aea. Live screens require the shared GL/Vulkan Chladni uniform support through commit802fbc9. The assembled trial and measured evidence are in `/home/echevarian/dev/shared/codex/nullrun-combined-20261104/shells-r2/`. Consult its current STATUS/PLAYTEST/SAFETY reports before promotion; code inclusion alone is not a promotion gate.
+Current candidate: `shared/codex/nullrun-combined-20261104/shells-r3/trial`, based
+on shells-r2-1, retaining the 12 GiB engine limit and 8 GiB live-host limit.
+Promotion is Josiah's decision. Historical r1/r2 evidence remains in its own
+folders; consult this candidate's report for current results.
 
-Copy room_shells.py and room_screens.py beside levelgen/build_depths.py in a PRIVATE trial copy and apply demo-v1.4-generator.patch from that trial root. Dependencies are NumPy and Pillow (available in the project's hydrapy Python). The generator reads one coherent root from NR_SHELL_SOURCE, defaulting to `<trial>/shell-assets`, with exports/<template>_seed{101,202}.iqm plus matching anchors_screens.json and textures/shell_kit_*.png. Meshes are not resized or re-exported.
+The twelve supported chunk-library IDs are in `room_shells.IDS`. Curated target
+coverage is 14/18, 14/22 and 13/19 rooms on seeds 1/3/12. Unsupported kinds stay
+unplaced with a reason. Template dimensions and sockets are never resized.
+StaticArchitecture, sector collision/navigation, doors, acoustics and the live
+Chladni contract remain inherited. MODELDEF offsets keep each mesh's original
+local frame while placing its actor in a visible room subsector. RenderRadius
+encloses the full fitted mesh.
 
-`prepare` checks kind, exact footprint/height, stair floor bands, pillar/doorway clearances, a visible actor origin and portal-adjacent rooms. It emits map things and placement metadata. `emit` writes shells.pk3, stock-shells.pk3 and shells-placement.json by staged replacement after inspecting destination link count. A visible origin at local(64,-96) and MODELDEF offset preserve the original template origin; RenderRadius encloses every vertex. Fork models inherit native StaticArchitecture; stock gets equivalent defaults and nonthinking stat6. Editor numbers31200..31209 and31220 are reserved for this trial and must be checked against any other base.
+## Source repair and verification
 
-Append the appropriate shells package immediately before generated-depths.pk3 in each runtime's load-order list. The fork appends chladni-drive.pk3 after generated-depths.pk3; stock uses stock-shells.pk3 and generated-depths.pk3 only. Private NR_SEED and live launchers replace shell, generated and fork driver packages by basename, preserving the acoustic/score compat package before generated-depths. Preserve all existing packages, launchers, defaults and menu paths. The delivered trial contains these integrations; the patch intentionally does not hardcode its local launcher paths into the engine repository.
+Copy the read-only Claude-built round-4 source into an owned job folder.
+`make_repair_regions.py` constructs the 3-u inset footprint and solid-obstacle
+exclusions, plus a lower wall band no deeper than 7.5 u (0.234375 m). A new live
+Geometry Nodes stage (`repair_blender.py`) projects evaluated positions into
+these regions and clamps floor/ceiling clearance to 3 u. Full-face envelopes
+remove geometry that could cross full doorway prisms. The six original node
+groups remain live, including pipe Seed mutation. No 0.30-m proud-item
+exceptions are needed.
 
-`nr_room_shells` defaults true and takes effect at map load/restart. Off removes only the new architecture/screen actors and their generated light TIDs. All anchor lights are steady, zero-lumen anchors remain dark, and RGB/radius conversion is recorded. Screens share a16-frame512x288 emissive ANIMDEFS placeholder at35/18=1.944 updates/s. Source anchors and effective inward projections are retained. The original loop is retained behind nr_chladni=false. The fork now evaluates Argon's GPL-3 Chladni plate per pixel; stock uses room-specific sixteen-frame loops.
+`verify_blender_geometry.py` invokes the supplied verifier's unchanged TEST1
+and all per-room geometry assertions and negative controls, using its original
+predicates and exact doorway triangle clipper. It deliberately does not invoke
+anchor safety/luminance/image sections. Reports retain the supplied verifier
+SHA and per-room results for all four rotations. Do not call a geometry-only
+pass a full verifier pass.
 
-The frozen R2 fit places4/18,3/22,4/19 rooms for seeds1/3/12, and4/19 for seed7. Missing kinds and rejected corridor doorway triangles remain deliberately unplaced. Additional exact triangle-clipping, unchanged sector/collision audits, ordinary mainline runs, matched NPC-cleared physical-route diagnostics, GL/Vulkan performance and save/load tests, private live/audio checks and calibrated video reports are in the evidence directory. Diagnostics never ship in the trial. A replacement export set must pass those gates again; matching filenames do not constitute geometric or safety approval.
+`source-r4/repaired.blend` and the candidate's bake job folders contain the
+complete reproduction inputs. Local Blender bakes are uncapped per Josiah's
+render rule, after Mac gate refusals, under GPU-HEAVY.lock with playtest yields.
+The first-party fitting/audit Python remains capped at 8 GiB.
 
-Stair origin correction: STAIR_SPIRAL_WELL uses local (64,-88), strictly inside the 8-unit tread, rather than the ambiguous y=-96 tread boundary. Its MODELDEF offset compensates exactly; no mesh scaling or sector change. Other templates retain (64,-96).
+## Atlas and engine material binding
 
+Cycles bakes each repaired room variant to a nonoverlapping 2048 atlas, retaining
+all original per-family material graphs, room attributes, procedural stains,
+source UV scale and normal-map tangent basis as inputs. Albedo is a color-only
+bake; normals, roughness, AO and metallic are separate outputs. Specular derives
+from roughness and metallic. All nine families occupy charts of the room atlas,
+rather than allocating nine full atlases per room. A new BakeUV drives the IQM;
+original UVMap remains the shader input during baking.
 
-## Chladni screen contract
+The emitted GLDEFS binds the actual IQM atlas material path, with normal,
+specular and PBR layers. The supplied GLDEFS entries pointing at nonexistent
+per-family albedo files are not used. Static source display faces are omitted
+because inherited live Chladni actors own the same displays. Both placeholder
+states and stock ANIMDEFS loops are retained.
 
-`plateparams m n r g b` on a GLDEFS hardware material shader supplies per-material room modes and tint to both hardware backends. Shared uniforms `uNrPlate` carry ripple phase, filtered sub, mode crossfade, enabled blend; `uNrPlateModes` carries old/new mood offsets. Packed per-draw room fields preserve distinct materials. `NRPlate.SetDrive(beat,sub,playing,mood)` accepts main-thread music controls. Native smoothing limits phase to4.5rad/s, latches width/mode targets no faster than1Hz, slews sub at0.4/s and crossfades modes over1s. No-music phase breathes at0.15rad/s. `nr_chladni` defaults true; false before map load selects the exact inherited placeholder model state.
+## Exact fit and build-time placement
 
-Room modes use footprint ratio, RT60, seed, room index and template family; the exact formula and selected pairs are recorded in shells-placement.json/chladni-profiles.json. Tints are lumen-weighted source anchor colours normalized by their largest channel. Profiles remain deterministic for NR_SEED builds. Meshes, collision, doors, static anchor lights and screen placement are unchanged.
+`shell_geometry.py` clips complete triangle polygons against room and walk-height
+prisms, retaining interpolated UVs/normals. Door intersections additionally use
+the 13-axis triangle/box separating-axis test. A regression triangle intersects
+a box even though its vertices, edge midpoints and centroid all miss it. Concave
+dogleg origin controls reject old local (64,-96) and accept (64,-32).
 
-The plain driver follows NRGenerated's actual native-bank start at96BPM, compensating the producer's150ms overlap on each29.85s loop. Threat, recent attacks, ImpactAt duck and RaveBedGain provide the sub proxy. Live mode follows OSC v2 NRClock and the same local threat/duck proxy; no host sub envelope is claimed. The late driver package intentionally references NRGenerated only after it is compiled.
+Every asset requires `exports/<id>_fit.json`: successful exact audit, source SHA,
+algorithm SHA and fitted IQM SHA. Placement verifies the fitted SHA, exact room
+footprint/headroom and explicit origin containment in both local and actual
+world polygons, plus actual obstacle/portal checks. Template Z is normalized
+relative to its floor; anchor Z is converted from template absolute coordinates.
+Coordinate tolerance is 0.0001 u; triangle area tolerance is 0.001 u². The audit
+is local-frame exact; right-angle rotation and translation preserve it for each
+reported placement. Actual stair bands and sector solids participate.
 
-Stock GL/Vulkan render precomputed room-specific16-frame loops; they do not receive fork-only music uniforms. The GLES fallback preserves the old texture and has not been tested. No inherited feature is removed. See the assembled trial feature diff and measured report; promotion belongs to Josiah.
+Copy room_shells.py, room_screens.py and shell_geometry.py beside the private
+trial's build_depths.py. The existing demo-v1.4-generator.patch integrates
+prepare/emit. NR_SHELL_SOURCE defaults to `<trial>/shell-assets`. Export assets
+and textures are read-only during seed generation. NumPy/Pillow use the existing
+hydrapy Python; Shapely 2.1.2 is vendored for Python 3.11 with its licence.
+
+All output packages use staged writes plus rename after inspecting existing
+link counts. Base packages and bank are hardlinks. Preserve all launchers and
+load order; shell/generated/late Chladni driver replacement remains by basename
+for NR_SEED and live launches. Editor IDs 31200..31224 skip legacy screen ID
+31220; Chladni room IDs retain their existing 31300+ mapping.
+
+`nr_room_shells` defaults true; false at map load removes new architecture,
+screens and anchor light TIDs only. `nr_chladni` and its musical drive are
+unchanged. See room_screens.py and the candidate's CHLADNI-SCREENS.md for the
+shared GL/Vulkan shader and stock loop contract.
+
+The expanded room set also exposed an existing Chladni mode search bug: cycling
+only n could exhaust one m's five partners while valid pairs remained. The
+allocator now searches all fifteen unordered pairs and retains the fifteen-pair
+failure guard. `chladni-baseline-profiles.json`, extracted unchanged from the
+r2 shells package, reserves inherited room figures before new rooms are
+assigned. This preserves all earlier m/n figures while adding new screens.

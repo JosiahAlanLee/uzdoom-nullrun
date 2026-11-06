@@ -1,8 +1,9 @@
 """GPL-3.0-or-later. Argon's Chladni plate adapted to room materials."""
 import io,json,math,hashlib
+from pathlib import Path
 import numpy as np
 from PIL import Image
-IDS=['SLICE_TIDAL_HUB','SETP_V07_VALVE_HALL','SETP_TIDAL_LIGHTWELL','STAIR_SPIRAL_WELL','CORR_DOGLEG_DUCT']
+IDS=['SLICE_TIDAL_HUB','SETP_V07_VALVE_HALL','SETP_TIDAL_LIGHTWELL','STAIR_SPIRAL_WELL','CORR_DOGLEG_DUCT','SLICE_UPPER_PIPE','SLICE_SUMP','SLICE_INTAKE','SLICE_GALLERY','SLICE_PUMP','SETP_WEIR_WALK','SLICE_OPTIONAL_WARD']
 def uid(seed,room):
  assert 0<=room<32
  return (seed%32)*32+room
@@ -63,9 +64,27 @@ DRIVE='''class NRChladniDrive:EventHandler {
  }
 }'''
 
+def choose_modes(m,n,chosen):
+ # Search all fifteen unordered pairs. Cycling only n can exhaust one m's
+ # five partners while other valid pairs remain.
+ for dm in range(6):
+  mm=2+(m-2+dm)%6
+  for dn in range(6):
+   nn=2+(n-2+dn)%6
+   if mm!=nn and tuple(sorted((mm,nn))) not in chosen:return mm,nn
+ raise ValueError('too many distinct screen rooms for six integer modes (15 unordered pairs)')
+
 def decorate(entries,rows,table):
  assert table is not None,'room table required before screen material compilation'
+ baseline_path=Path(__file__).resolve().parent.parent/'chladni-baseline-profiles.json'
+ baseline={(r['seed'],r['room']):r for r in json.loads(baseline_path.read_text())} if baseline_path.exists() else {}
  report=[];seen=set();seen_modes={};decl=[];models=[];nums=[];forkdefs=[];stockanim=[];stockimages={};stockmodels=[]
+ # Reserve inherited figures before assigning any new room, so adding kinds
+ # cannot consume an existing room's pair and silently change its figure.
+ for row in rows:
+  old=baseline.get((row['seed'],row['room']))
+  if row['placed'] and row['screens'] and old and old['template']==row['template']:
+   seen_modes.setdefault(row['seed'],set()).add(tuple(sorted((old['m'],old['n']))))
  # Existing room-shell art and old placeholder animation stay intact.
  for r in rows:
   if not r['placed'] or not r['screens']:continue
@@ -75,11 +94,9 @@ def decorate(entries,rows,table):
   width,height=r['dimensions'][:2];ratio=width/height;decay=tab['rt60_seconds'];m=2+(round(ratio*3)+math.floor(decay*2)+r['seed']+family)%6;n=2+(math.floor(decay*3)+r['seed']*2+r['seed']//6+r['room']+family)%6
   if m==n:n=2+(n-1)%6
   chosen=seen_modes.setdefault(r['seed'],set())
-  for attempt in range(30):
-   if tuple(sorted((m,n))) not in chosen:break
-   n=2+(n-1)%6
-   if n==m:n=2+(n-1)%6
-  else:raise ValueError('too many distinct screen rooms for six integer modes')
+  old=baseline.get((r['seed'],r['room']))
+  if old and old['template']==r['template']:m,n=old['m'],old['n']
+  else:m,n=choose_modes(m,n,chosen)
   chosen.add(tuple(sorted((m,n))))
   lights=r['lights'];total=sum(x['source']['intensity_lumens'] for x in lights);tint=[sum(x['source']['color_rgb'][k]*x['source']['intensity_lumens'] for x in lights)/max(1,total) for k in range(3)];peak=max(tint) or 1;tint=[x/peak for x in tint]
   name=f'NRCPS{ix}';tex=f'NC{ix:03X}00';decl.append(f'class {name}:NRShellScreen {{States{{Spawn:RSSC B -1 Bright;Stop; Placeholder:RSSC A -1 Bright;Stop;}}}}');nums.append(f'{31300+ix}={name}')
