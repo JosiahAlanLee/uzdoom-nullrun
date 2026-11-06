@@ -36,7 +36,11 @@ for product,kind,api,num,seconds in cases:
    fcntl.flock(lock,fcntl.LOCK_EX)
    if not PLAY.exists():break
    fcntl.flock(lock,fcntl.LOCK_UN)
-  home=root/'home';home.mkdir(exist_ok=True);wav=root/'native.wav';atomic_text(home/'.alsoftrc',f'[general]\ndrivers=wave\n[wave]\nfile={wav}\n');atomic_text(root/'alsoft.conf',(home/'.alsoftrc').read_text())
+  home=root/'home';home.mkdir(exist_ok=True);wav=root/'native.wav'
+  for suffix in ['.control.json','.ready']:
+   sidecar=Path(str(wav)+suffix)
+   if sidecar.exists():sidecar.rename(root/('previous-audio-'+str(time.time_ns())+suffix))
+  atomic_text(home/'.alsoftrc',f'[general]\ndrivers=wave\n[wave]\nfile={wav}\n');atomic_text(root/'alsoft.conf',(home/'.alsoftrc').read_text())
   env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(root/'config'),XDG_CACHE_HOME=str(root/'cache'),OSC_GPU_LOCK_FD=str(lock.fileno()),NR_LIVE_TEST='1',OPENBLAS_NUM_THREADS='1',PYTHONDONTWRITEBYTECODE='1',ALSOFT_DRIVERS='wave',ALSOFT_CONF=str(root/'alsoft.conf'),PULSE_SERVER='unix:/nonexistent',ALSA_CONFIG_PATH='/nonexistent',LD_PRELOAD='/lib/x86_64-linux-gnu/libasound.so.2:/lib/x86_64-linux-gnu/libdbus-1.so.3:/lib/x86_64-linux-gnu/libglib-2.0.so.0:/home/echevarian/dev/shared/codex/nullrun-fork-integration-20261102/capture-fixed.so',NULLRUN_FRAME=str(root/'frame'),NULLRUN_NO_CAPTURE='1',NULLRUN_INPUT='1',NR_X=str(num))
   if num==61:env['NR_SEED']='7'
   if api==0:env['SDL_VIDEODRIVER']='offscreen'
