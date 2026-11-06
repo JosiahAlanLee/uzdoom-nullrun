@@ -30,3 +30,15 @@ for arg in sys.argv[1:]:
             text=text.replace('exec stdbuf -oL -eL ./','# Engine only: explicit 12 GiB address-space cap; Python helpers stay at 8 GiB.\nulimit -v 12582912\nexec stdbuf -oL -eL ./')
             assert 'ulimit -v 12582912' in text
             replace(path,text)
+
+    # Existing artifact diagnostics must not reintroduce an unlimited engine spawn.
+    for name in ['quick.py','verify_models.py','audio-plain.py','tests/mobs/capture_run.py']:
+        path=root/name
+        if path.exists():
+            text=path.read_text();updated=text.replace('(resource.RLIM_INFINITY,resource.RLIM_INFINITY)','(12*1024**3,12*1024**3)')
+            if updated!=text:replace(path,updated)
+    path=root/'script_check.py'
+    if path.exists():
+        text=path.read_text()
+        if 'r=subprocess.run(cmd,cwd=root,env=env,' in text:
+            replace(path,text.replace('r=subprocess.run(cmd,cwd=root,env=env,','r=subprocess.run(cmd,preexec_fn=lambda:resource.setrlimit(resource.RLIMIT_AS,(12*1024**3,12*1024**3)),cwd=root,env=env,'))
