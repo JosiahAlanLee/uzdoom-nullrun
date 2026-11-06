@@ -8,7 +8,7 @@ from scipy.optimize import least_squares
 from iqm_tools import globals_,matrix
 from rig_math import trs,rigid
 O=Path(sys.argv[1]);reports=[];before=O/'pre-triangle-grip';before.mkdir(exist_ok=True)
-for kind in ['mace','original','model74','ergonomic']:
+for kind in (sys.argv[2:] or ['mace','original','model74','ergonomic']):
  p=O/(kind+'-combined.json');a=json.loads(p.read_text());(before/p.name).write_text(json.dumps(a));ids={j['name']:i for i,j in enumerate(a['joints'])};bg=globals_(a);hold=next(x['first_frame'] for x in a['animations'] if x['name']=='HOLD');g=globals_(a,hold);deltas={};scale=1 if kind=='mace' else 8
  for side in ['L','R']:
   pi=ids[side+'_palm'];c=(np.linalg.inv(g[pi])@g[ids['NR_GripCentre'+side]])[:3,3];c*=scale
@@ -48,4 +48,5 @@ for kind in ['mace','original','model74','ergonomic']:
    for bi,D in deltas.items():
     m=matrix(a['frames'][fi][bi]);m[:3,:3]=m[:3,:3]@D;a['frames'][fi][bi]=trs(m)
  tmp=p.with_suffix('.stage');tmp.write_text(json.dumps(a));os.replace(tmp,p)
-(O/'TRIANGLE-GRIP-FIT.json').write_text(json.dumps(reports,indent=2))
+previous=json.loads((O/'TRIANGLE-GRIP-FIT.json').read_text()) if (O/'TRIANGLE-GRIP-FIT.json').exists() else []
+updated={r['kind'] for r in reports};reports=[r for r in previous if r['kind'] not in updated]+reports;(O/'TRIANGLE-GRIP-FIT.json').write_text(json.dumps(reports,indent=2))

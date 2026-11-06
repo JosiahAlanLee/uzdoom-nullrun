@@ -12,6 +12,7 @@ def rewrite(p,fn):
   for n,b in d.items():z.writestr(n,b)
  links=p.stat().st_nlink;os.replace(tmp,p);changes.append(dict(path=p.name,previous_links=links,sha256=hashlib.file_digest(p.open('rb'),'sha256').hexdigest()))
 def weapon_changes(s):
+ s=s.replace('LCLIP tic=%d pose=%s','LCLIP tic=%d class=%s pose=%s').replace('level.time,pose,MinDepth','level.time,GetClassName(),pose,MinDepth')
  # Ergonomic muzzle and sight mounts derive from the supplied authoring sockets.
  fit=next(x for x in json.loads((O/'RIG-FIT.json').read_text()) if x['weapon']=='ergonomic')
  for method,socket in [('LitMuzzle','Att_Muzzle'),('LitLamp','Att_Sight')]:

@@ -28,7 +28,7 @@ for kind in (sys.argv[2:] or ['mace','original','model74','ergonomic']):
   if any(name.endswith('_d'+str(d)+'_0') for d in range(4)):m[:3,3]+=[0,-.04,.13]
  centres={s:np.array(profile['circle_centres_by_side'][s])*4 for s in ['L','R']};radii={'R':profile['grasp_radius_hud'],'L':profile['secondary_grip_radius_raw']*profile['raw_units_to_hud_units']}
  if kind=='ergonomic':
-  centres={s:np.array([0,1.4199983893767918,-.5199985921277086])*4 for s in ['L','R']};radii={s:ergo_meta['grip_radius_hud_u'] for s in ['L','R']}
+  centres={s:np.array([0,1.4199983893767918,-.5199985921277086])*4 for s in ['L','R']};radii={'R':ergo_meta['grip_radius_hud_u'],'L':ergo_meta['foregrip_radius_hud_u']}
   # Same GRIP rig; index alone uses the relaxed trigger-line pose.
   for i,m in handlocal.items():
    name=old['joints'][i]['name'];side=name[0]
