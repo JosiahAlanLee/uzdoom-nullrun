@@ -27,4 +27,14 @@ assert len(all_pairs)==15
 try:choose_modes(2,3,all_pairs)
 except ValueError:pass
 else:raise AssertionError('The fifteen-pair guard must remain enforced')
-print('PASS: exhausted single-mode partners use another pair; fifteen-pair guard retained')
+print('PASS: exhausted single-mode partners use another pair; all fifteen unordered families are searched')
+
+ordered={(m,n) for m,n in all_pairs}
+m,n=choose_modes(2,3,all_pairs,ordered)
+assert (m,n) not in ordered and 2<=m<=7 and 2<=n<=7 and m!=n
+all_ordered={(m,n) for m in range(2,8) for n in range(2,8) if m!=n}
+assert len(all_ordered)==30
+try:choose_modes(2,3,all_pairs,all_ordered)
+except ValueError:pass
+else:raise AssertionError('The finite thirty-mode guard must remain enforced')
+print('PASS: overflow uses remaining legal ordered modes; finite thirty-mode guard enforced')

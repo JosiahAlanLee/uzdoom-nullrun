@@ -64,7 +64,7 @@ DRIVE='''class NRChladniDrive:EventHandler {
  }
 }'''
 
-def choose_modes(m,n,chosen):
+def choose_modes(m,n,chosen,ordered=None):
  # Search all fifteen unordered pairs. Cycling only n can exhaust one m's
  # five partners while other valid pairs remain.
  for dm in range(6):
@@ -72,19 +72,27 @@ def choose_modes(m,n,chosen):
   for dn in range(6):
    nn=2+(n-2+dn)%6
    if mm!=nn and tuple(sorted((mm,nn))) not in chosen:return mm,nn
- raise ValueError('too many distinct screen rooms for six integer modes (15 unordered pairs)')
+ if ordered is not None:
+  # Reverse-mode figures are the same nodal family at a different ripple phase.
+  # Prefer all fifteen families, then use the remaining legal ordered modes.
+  for dm in range(6):
+   mm=2+(m-2+dm)%6
+   for dn in range(6):
+    nn=2+(n-2+dn)%6
+    if mm!=nn and (mm,nn) not in ordered:return mm,nn
+ raise ValueError('too many screen rooms for six integer modes (30 ordered pairs)')
 
 def decorate(entries,rows,table):
  assert table is not None,'room table required before screen material compilation'
  baseline_path=Path(__file__).resolve().parent.parent/'chladni-baseline-profiles.json'
  baseline={(r['seed'],r['room']):r for r in json.loads(baseline_path.read_text())} if baseline_path.exists() else {}
- report=[];seen=set();seen_modes={};decl=[];models=[];nums=[];forkdefs=[];stockanim=[];stockimages={};stockmodels=[]
+ report=[];seen=set();seen_modes={};seen_ordered={};decl=[];models=[];nums=[];forkdefs=[];stockanim=[];stockimages={};stockmodels=[]
  # Reserve inherited figures before assigning any new room, so adding kinds
  # cannot consume an existing room's pair and silently change its figure.
  for row in rows:
   old=baseline.get((row['seed'],row['room']))
   if row['placed'] and row['screens'] and old and old['template']==row['template']:
-   seen_modes.setdefault(row['seed'],set()).add(tuple(sorted((old['m'],old['n']))))
+   seen_modes.setdefault(row['seed'],set()).add(tuple(sorted((old['m'],old['n']))));seen_ordered.setdefault(row['seed'],set()).add((old['m'],old['n']))
  # Existing room-shell art and old placeholder animation stay intact.
  for r in rows:
   if not r['placed'] or not r['screens']:continue
@@ -93,11 +101,11 @@ def decorate(entries,rows,table):
   seen.add(ix);family=IDS.index(r['template']);tab=next(x for rr in table['rooms'].values() for x in rr.values() if x.get('seed')==r['seed'] and x.get('room')==r['room'] and x.get('template')==r['template'])
   width,height=r['dimensions'][:2];ratio=width/height;decay=tab['rt60_seconds'];m=2+(round(ratio*3)+math.floor(decay*2)+r['seed']+family)%6;n=2+(math.floor(decay*3)+r['seed']*2+r['seed']//6+r['room']+family)%6
   if m==n:n=2+(n-1)%6
-  chosen=seen_modes.setdefault(r['seed'],set())
+  chosen=seen_modes.setdefault(r['seed'],set());ordered=seen_ordered.setdefault(r['seed'],set())
   old=baseline.get((r['seed'],r['room']))
   if old and old['template']==r['template']:m,n=old['m'],old['n']
-  else:m,n=choose_modes(m,n,chosen)
-  chosen.add(tuple(sorted((m,n))))
+  else:m,n=choose_modes(m,n,chosen,ordered)
+  chosen.add(tuple(sorted((m,n))));ordered.add((m,n))
   lights=r['lights'];total=sum(x['source']['intensity_lumens'] for x in lights);tint=[sum(x['source']['color_rgb'][k]*x['source']['intensity_lumens'] for x in lights)/max(1,total) for k in range(3)];peak=max(tint) or 1;tint=[x/peak for x in tint]
   name=f'NRCPS{ix}';tex=f'NC{ix:03X}00';decl.append(f'class {name}:NRShellScreen {{States{{Spawn:RSSC B -1 Bright;Stop; Placeholder:RSSC A -1 Bright;Stop;}}}}');nums.append(f'{31300+ix}={name}')
   model=f'Model {name} {{Path "models/room-shells" Model 0 "screen.obj" Skin 0 "{tex}" Model 1 "screen.obj" Skin 1 "RSSC00" Scale 1 1 1 FrameIndex RSSC B 0 0 FrameIndex RSSC B 1 -1 FrameIndex RSSC A 0 -1 FrameIndex RSSC A 1 0}}';models.append(model);stockmodels.append(model)

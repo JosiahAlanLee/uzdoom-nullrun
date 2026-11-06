@@ -88,8 +88,10 @@ shared GL/Vulkan shader and stock loop contract.
 
 The expanded room set also exposed an existing Chladni mode search bug: cycling
 only n could exhaust one m's five partners while valid pairs remained. The
-allocator now searches all fifteen unordered pairs and retains the fifteen-pair
-failure guard. `chladni-baseline-profiles.json`, extracted unchanged from the
+allocator searches all fifteen unordered families first. Seed 0 has sixteen
+supported rooms, so it then uses the remaining legal ordered pairs, up to a
+finite thirty-mode guard; m and n remain integers 2..7. Reversing a pair shifts
+the travelling-ripple phase within the same nodal family. `chladni-baseline-profiles.json`, extracted unchanged from the
 r2 shells package, reserves inherited room figures before new rooms are
 assigned. This preserves all earlier m/n figures while adding new screens.
 
