@@ -28,7 +28,7 @@ with open('/home/echevarian/dev/shared/GPU-HEAVY.lock','a') as gpu:
 class WaterReviewCamera:Actor {Default {+NOINTERACTION +NOGRAVITY} States {Spawn:TNT1 A -1;Stop;}}
 class WaterProbe:EventHandler {
  Actor Cam,Thing;int Room,View;bool Announced,Walking;int RouteAt,RouteStep;Array<double> GoalX,GoalY;
- ui Array<double> Times;ui bool Measuring;
+ ui Array<double> Times;ui bool Measuring,PrintedSize;
  override void WorldLoaded(WorldEvent e){Room=0;View=0;}
  void Place(){if(!Cam)return;'''+views+'''}
  override void WorldTick(){if(!Cam&&level.time>=35){Cam=Actor.Spawn('WaterReviewCamera',(0,0,64));players[0].camera=Cam;}if(!Cam)return;let p=players[0].mo;if(p)p.bINVULNERABLE=true;let run=LoopRun(EventHandler.Find('LoopRun'));if(run){run.Finished=false;run.Won=false;run.Restarting=false;}
@@ -41,12 +41,14 @@ class WaterProbe:EventHandler {
  }
  override void NetworkProcess(ConsoleEvent e){if(e.Name=='wthing'){if(!Thing)Thing=Actor.Spawn('NRWaterDisturbance',Cam.Pos);Place();}if(e.Name=='wroom'){Room=e.Args[0];Place();}if(e.Name=='wview'){View=e.Args[0];Place();}if(e.Name=='wroute'){let p=players[0].mo;if(!p)return;GoalX.Clear();GoalY.Clear();'''+route+'''RouteStep=0;RouteAt=level.time;Walking=true;players[0].camera=p;}}
  override void ConsoleProcess(ConsoleEvent e){if(e.Name=='perf_start'){Times.Clear();Measuring=true;}if(e.Name=='perf_stop'){Measuring=false;for(int i=0;i<Times.Size();i++)Console.PrintfEx(PRINT_NONOTIFY,"WATER_STAMP %.9f",Times[i]);Console.PrintfEx(PRINT_NONOTIFY,"WATER_TIMES_DONE");}}
- override void RenderOverlay(RenderEvent e){if(Measuring)Times.Push(MSTimeF());}
+ override void RenderOverlay(RenderEvent e){if(!PrintedSize){PrintedSize=true;Console.PrintfEx(PRINT_NONOTIFY,"WATER_RENDER_SIZE w=%d h=%d",Screen.GetWidth(),Screen.GetHeight());}if(Measuring)Times.Push(MSTimeF());}
 }'''
   fixture=root/'fixture.pk3'
   with zipfile.ZipFile(fixture,'w',zipfile.ZIP_DEFLATED) as z:z.writestr('ZSCRIPT',zs);z.writestr('MAPINFO','GameInfo{AddEventHandlers="WaterProbe"}')
   cfg=root/'controls.cfg';settings='cl_capfps false;vid_maxfps '+('0' if mode=='bench' else '60')+';vid_vsync false;i_pauseinbackground false;vid_activeinbackground true;vid_lowerinbackground false;bind f1 "netevent wview 0";bind f2 "netevent wview 1";bind f3 "netevent wview 2";bind f4 "nr_water false";bind f5 "nr_water true";bind f6 "event perf_start";bind f7 "event perf_stop";bind f8 "netevent wroute";bind f10 "screenshot '+str(root/'shot.png')+'";bind f12 quit;bind b "nr_water_bigthing true;netevent wthing";' 
-  settings+=';'.join(f'bind {i+1} "netevent wroom {i}"' for i in range(len(rooms)))+';';cfg.write_text(settings);ini=root/'player.ini';ini.write_bytes((T/'fork.ini').read_bytes());home=root/'home';home.mkdir()
+  settings+=';'.join(f'bind {i+1} "netevent wroom {i}"' for i in range(len(rooms)))+';';cfg.write_text(settings);ini=root/'player.ini';settings_ini=(T/'fork.ini').read_text()
+  for key,value in [('win_w','1920'),('win_h','1080'),('vid_defwidth','1920'),('vid_defheight','1080')]:settings_ini=re.sub('^'+key+'=.*$',key+'='+value,settings_ini,flags=re.M)
+  ini.write_text(settings_ini);home=root/'home';home.mkdir()
   env=dict(os.environ,HOME=str(home),SDL_VIDEODRIVER='offscreen',LD_LIBRARY_PATH=str(T/'fork-runtime/lib'),LD_PRELOAD='/lib/x86_64-linux-gnu/libasound.so.2:/lib/x86_64-linux-gnu/libdbus-1.so.3:/lib/x86_64-linux-gnu/libglib-2.0.so.0:/home/echevarian/dev/shared/codex/nullrun-fork-integration-20261102/capture-fixed.so',NULLRUN_FRAME=str(root/'unused-frame'),NULLRUN_NO_CAPTURE='1',PULSE_SERVER='unix:/nonexistent',ALSA_CONFIG_PATH='/nonexistent',XDG_CONFIG_HOME=str(root/'config'),XDG_CACHE_HOME=str(root/'cache'),XDG_DATA_HOME=str(root/'data'),__GL_SHADER_DISK_CACHE='1',__GL_SHADER_DISK_CACHE_PATH=str(O/'graphics-cache'))
   for n in ['C71_TIC_LOCK','C71_FAST_SAMPLE','C71_LOGFILE']:env.pop(n,None)
   with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
@@ -70,16 +72,19 @@ class WaterProbe:EventHandler {
    deadline=time.monotonic()+120
    while not ready.wait(.2):check();assert time.monotonic()<deadline,root
    time.sleep(2)
+   assert any('WATER_RENDER_SIZE w=1920 h=1080' in x for x in lines),root
    for i,r in enumerate(rooms):
     key(ord(str(i+1)));key(1073741883);time.sleep(1)
     for on in ([False,True] if mode in ['stills','bench'] else []):
      key(1073741886 if on else 1073741885);time.sleep(1.2);check()
      if mode=='bench':
-      stamps.clear();done.clear();key(1073741887);time.sleep(5);key(1073741888);assert done.wait(30);samples=[1000/(b-a) for a,b in zip(stamps,stamps[1:]) if b>a];assert len(samples)>100;ss=sorted(samples);row=dict(map=mapnum,seed=r['seed'],room=r['room'],kind=r['kind'],water=on,median=statistics.median(samples),p05=ss[int(.05*(len(ss)-1))],samples=len(samples),root=str(root));results.append(row);print(row,flush=True)
+      stamps.clear();done.clear();key(1073741887);time.sleep(5);key(1073741888);assert done.wait(30);samples=[1000/(b-a) for a,b in zip(stamps,stamps[1:]) if b>a];assert len(samples)>100;ss=sorted(samples);row=dict(map=mapnum,seed=r['seed'],room=r['room'],kind=r['kind'],water=on,median=statistics.median(samples),p05=ss[int(.05*(len(ss)-1))],samples=len(samples),resolution=[1920,1080],render_size_verified=True,root=str(root));results.append(row);print(row,flush=True)
      else:
       for j,v in enumerate(['steep','grazing','below']):
        key(1073741882+j);time.sleep(.8);shot=root/'shot.png';assert not shot.exists();key(1073741891);deadline=time.monotonic()+10
        while not shot.exists():check();assert time.monotonic()<deadline;time.sleep(.1)
+       from PIL import Image
+       assert Image.open(shot).size==(1920,1080)
        label=f'seed{r["seed"]}-{r["kind"]}-{r["room"]}-{v}-'+('on' if on else 'off')+'.png';os.replace(shot,root/label);results.append(dict(seed=r['seed'],room=r['room'],kind=r['kind'],view=v,water=on,path=str(root/label)));print(label,flush=True)
     if mode=='hook' and i==len(rooms)-1:
      key(1073741884);time.sleep(1);key(1073741891);time.sleep(.3);os.replace(root/'shot.png',root/'hook-before.png');key(98);time.sleep(3);key(1073741891);time.sleep(.3);os.replace(root/'shot.png',root/'hook-after.png');results.append(dict(root=str(root),test='actor-driven effect, nr_water_bigthing enabled only in private fixture',before='hook-before.png',after='hook-after.png'));print('HOOK CAPTURED',root,flush=True)

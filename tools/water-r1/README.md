@@ -53,3 +53,9 @@ routes are removed. The original Argon mace visibility defect remains inherited.
 The mod sends accumulated advection displacement (map units) through
 nr_water_advection_x/y/z. The renderer never multiplies a changing flow velocity
 by absolute time. Legacy gl_water-only callers retain constant-time drift.
+
+Native dimensions are checked twice: Screen.GetWidth/GetHeight at render time,
+and PNG dimensions for every still. CLI startup resolution is insufficient:
+saved win_w/win_h can override it after startup. Only private diagnostic INIs
+replace win_w/h and vid_defwidth/height; shipped display defaults stay unchanged.
+Earlier low-resolution outputs are explicitly marked superseded.
