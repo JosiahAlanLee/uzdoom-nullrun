@@ -1377,10 +1377,17 @@ void PPCustomShaderInstance::AddUniformField(size_t &offset, const FString &name
 // Opt in: no volume collection, depth copy or shader draw while disabled.
 CVAR(Bool, gl_water, false, CVAR_ARCHIVE)
 CVAR(Float, gl_water_density, 0.012f, CVAR_ARCHIVE)
+// Script controls belong to the mod, rather than exposing engine CVars to
+// gameplay writes. Read by name each frame because mod definitions can reload.
+static float WaterControl(const char *name, float fallback=0.f)
+{
+ auto cvar=FindCVar(name,nullptr);
+ return cvar ? cvar->GetGenericRep(CVAR_Float).Float : fallback;
+}
 
 bool PPWater::Enabled() const
 {
- return gl_water && !screen->IsVulkan();
+ return (gl_water || WaterControl("nr_water")>0.f) && !screen->IsVulkan();
 }
 
 void PPWater::SetVolumes(const std::vector<float> &data, int count, const FVector4 &camera)
@@ -1403,6 +1410,13 @@ void PPWater::Render(PPRenderState *state)
 {
  if (!Enabled() || !Uniforms.VolumeCount) return;
  hw_postprocess.customShaders.DepthInverseViewProjection.copy(Uniforms.InverseViewProjection);
+ VSMatrix forward;
+ hw_postprocess.customShaders.DepthInverseViewProjection.inverseMatrix(forward);
+ forward.copy(Uniforms.ViewProjection);
+ Uniforms.BigThingPosRadius=FVector4(WaterControl("nr_water_effect_x"),WaterControl("nr_water_effect_z"),WaterControl("nr_water_effect_y"),78.4f);
+ Uniforms.WaterDriftParams=FVector4(WaterControl("nr_water_advection_x",.480f),WaterControl("nr_water_advection_z",-.256f),WaterControl("nr_water_advection_y",-.320f),FindCVar("nr_water_advection_x",nullptr)?1.f:0.f);
+ Uniforms.EffectParams=FVector4(clamp(WaterControl("nr_water_effect_strength"),0.f,1.f),0.f,0.f,0.f);
+
  Uniforms.Density = clamp(float(gl_water_density), 0.0f, 0.1f);
  auto scale = screen->SceneScale();
  auto offset = screen->SceneOffset();

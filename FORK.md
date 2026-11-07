@@ -101,11 +101,26 @@ preserved outside the checkout; r3 fixtures live in tests/model-dqs-r3.
 
 ## #25: liquid depth and underwater absorption (OpenGL, opt in)
 
-`gl_water` defaults off. Swimmable 3D floors, underwater height-transfer sectors
-and underwater sectors supply convex liquid prisms. A scene-depth postpass
-integrates their optical lengths, applies wavelength-dependent extinction and
-black-green inscattering, and adds a continuous analytic normal/Fresnel sheen
-at exposed top surfaces. Shallow geometry remains readable; deep water loses
-the bottom. Disabled skips collection and the pass; Vulkan/software use native
-water. Read-only `gl_water_immersion` supplies an interpolated-eye scalar for the
-Pd director. Details, bounds and fixture: `tests/water/README.md`.
+`gl_water` defaults off; optional mod `nr_water` also enables the OpenGL pass.
+Swimmable3D floors and underwater sectors supply bounded convex BSP prisms.
+Water r1 adds per-metre RGB extinction(1.48,.74,1.11), green-brown inscatter,
+exact dielectric Fresnel, four slow ripple-normal bands, footprint-limited
+caustic collars and drifting particulate slices. Eye-plane optical weights
+blend over8u. Existing256-prism/16384-row overflow fallback is unchanged.
+
+Reflections trace projected rays against current scene colour/depth. This is
+**not an offscreen planar reflection target**; offscreen lamps are unavailable.
+Vulkan/software retain water physics without this post-processing water look.
+Mod-owned `nr_water_effect_{x,y,z,strength}` and `nr_water_advection_{x,y,z}` provide
+actor/director inputs without writing engine cvars. Advection is accumulated
+displacement in map units, integrated per tic to avoid phase jumps on flow changes. `gl_water_immersion`,
+`gl_water_volumes` and `gl_water_overflow` stay read-only render diagnostics.
+Disabled skips volume collection and drawing. `gl_water_density` stays available.
+
+The water-r1 trial enables nr_water=1, keeps nr_water_bigthing=0, and appends
+non-solid liquid controls to generated water rooms. An optional
+NRWaterDisturbance actor drives a slowly ramped eclipse/swell. facility-state.json
+records provisional shell DECAY.Tide_Line_Z sources (no dedicated water anchors
+were exported). True planar mirrors, exposure matching, precise mote sizing and
+empirical temporal safety certification remain incomplete. Original fixture:
+`tests/water/README.md`; integration tools: `tools/water-r1/README.md`.

@@ -914,6 +914,10 @@ private:
 struct WaterUniforms
 {
  float InverseViewProjection[16];
+ float ViewProjection[16];
+ FVector4 BigThingPosRadius;
+ FVector4 WaterDriftParams;
+ FVector4 EffectParams;
  FVector4 Camera;
  FVector4 DepthViewport;
  int VolumeCount;
@@ -923,6 +927,10 @@ struct WaterUniforms
  {
   return {
    { "InverseViewProjection", UniformType::Mat4, offsetof(WaterUniforms, InverseViewProjection) },
+   { "ViewProjection", UniformType::Mat4, offsetof(WaterUniforms, ViewProjection) },
+   { "BigThingPosRadius", UniformType::Vec4, offsetof(WaterUniforms, BigThingPosRadius) },
+   { "WaterDriftParams", UniformType::Vec4, offsetof(WaterUniforms, WaterDriftParams) },
+   { "EffectParams", UniformType::Vec4, offsetof(WaterUniforms, EffectParams) },
    { "Camera", UniformType::Vec4, offsetof(WaterUniforms, Camera) },
    { "DepthViewport", UniformType::Vec4, offsetof(WaterUniforms, DepthViewport) },
    { "VolumeCount", UniformType::Int, offsetof(WaterUniforms, VolumeCount) },
