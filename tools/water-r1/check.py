@@ -3,6 +3,7 @@ from pathlib import Path
 import sys,json,zipfile,re,math,os
 O=Path('/home/echevarian/dev/shared/codex/nullrun-combined-20261104/water-r1');T=O/'trial';B=O.parent/'arms-argon-r1/trial';sys.path.insert(0,str(T/'levelgen'));import water_volumes
 shader=Path('wadsrc/static/shaders/pp/water.fp').read_text();sigma=[float(x) for x in re.search(r'SIGMA_T_PER_M = vec3\(([^)]+)',shader)[1].split(',')];assert sigma==[1.48,.74,1.11]
+assert 'waterLinear(sceneColor.rgb)' in shader and 'waterScene(rgb)' in shader
 assert 'separation=length(scenePoint-probe)' in shader  # reject perpendicular false hits
 references=[(.6075,[.4070,.6379,.5095]),(1.225,[.1632,.4039,.2567]),(2.5675,[.0224,.1496,.0579]),(5.84,[.00018,.01328,.00153])];optical=[]
 for distance,expected in references:

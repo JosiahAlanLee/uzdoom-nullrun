@@ -99,6 +99,13 @@ vec4 row(int i)
 	);
 }
 
+// UZDoom's scene is gamma encoded (see pp/tonemap.fp Linear()). Optical
+// extinction and radiance mixing must happen in linear space, then return
+// to the scene contract before subsequent post-processing. Dry pixels return
+// the original sample exactly.
+vec3 waterLinear(vec3 value){return pow(max(value,vec3(0.0)),vec3(2.2));}
+vec3 waterScene(vec3 value){return pow(max(value,vec3(0.0)),vec3(1.0/2.2));}
+
 // Exact unpolarized dielectric Fresnel for air (n1=1.00029) -> water (n2=1.333)
 float dielectricFresnel(float cosThetaI)
 {
@@ -213,7 +220,7 @@ vec3 sampleScreenSpaceWaterReflection(vec2 sceneUV, vec3 hitWorld, vec3 reflDir,
   vec3 scenePoint=reconstructWorldPos(uv,texture(Depth,texUV).r);
   float separation=length(scenePoint-probe);
   if(scenePoint.y>hitWorld.y+.25 && abs(separation)<max(3.0,travel*.06)) {
-   reflected=texture(Scene,texUV).rgb;break;
+   reflected=waterLinear(texture(Scene,texUV).rgb);break;
   }
  }
  return reflected;
@@ -236,7 +243,8 @@ float particulateLayer(vec3 p_m)
 
 void main()
 {
-	vec4 color = texture(Scene, TexCoord);
+	vec4 sceneColor = texture(Scene, TexCoord);
+    vec4 color=vec4(waterLinear(sceneColor.rgb),sceneColor.a);
 	float depth = texture(Depth, TexCoord).r;
 	vec2 sceneUV = (TexCoord - DepthViewport.zw) / DepthViewport.xy;
 	vec3 hitEnd = reconstructWorldPos(sceneUV, depth);
@@ -283,7 +291,7 @@ void main()
 		at += n + 1;
 	}
 
-	if (Density <= 0.0) { FragColor = color; return; }
+	if (Density <= 0.0) { FragColor = sceneColor; return; }
 
 	// Density cvar (default 0.012) normalized so default 0.012 gives 1.0x measured target extinction
 	float densityScale = Density / 0.012;
@@ -316,10 +324,10 @@ void main()
 			float boost = caustic * envAbove * meniscus * 0.72 * collarFade;
 			rgb += (color.rgb + vec3(0.16, 0.12, 0.06)) * vec3(1.00, 0.74, 0.32) * boost;
 
-			FragColor = vec4(rgb, color.a);
+			FragColor = vec4(waterScene(rgb), color.a);
 			return;
 		}
-		FragColor = color;
+		FragColor = sceneColor;
 		return;
 	}
 
@@ -398,5 +406,5 @@ void main()
 		rgb += vec3(0.074, 0.094, 0.045) * moteAccum * smoothstep(0.,4.,-camHeight);
 	}
 
-	FragColor = vec4(rgb, color.a);
+	FragColor = vec4(waterScene(rgb), color.a);
 }

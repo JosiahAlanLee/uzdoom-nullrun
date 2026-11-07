@@ -104,7 +104,8 @@ preserved outside the checkout; r3 fixtures live in tests/model-dqs-r3.
 `gl_water` defaults off; optional mod `nr_water` also enables the OpenGL pass.
 Swimmable3D floors and underwater sectors supply bounded convex BSP prisms.
 Water r1 adds per-metre RGB extinction(1.48,.74,1.11), green-brown inscatter,
-exact dielectric Fresnel, four slow ripple-normal bands, footprint-limited
+linear-space transport (decode/encode the legacy scene), exact dielectric
+Fresnel, four slow ripple-normal bands, footprint-limited
 caustic collars and drifting particulate slices. Eye-plane optical weights
 blend over8u. Existing256-prism/16384-row overflow fallback is unchanged.
 
