@@ -9,6 +9,8 @@ with open('/home/echevarian/dev/shared/GPU-HEAVY.lock','a') as lock:
   fcntl.flock(lock,fcntl.LOCK_UN)
  cmd=['prlimit','--as=12884901888:12884901888','--',str(T/'fork-runtime/uzdoom'),'-norun','-noautoload','-nosound','-stdout','-iwad',str(T/'freedoom2.wad'),'-file',*[str(T/f) for f in json.loads((T/'load-order.json').read_text())['fork']],'-config',str(T/'fork.ini')]
  env=dict(os.environ,SDL_VIDEODRIVER='offscreen',LD_LIBRARY_PATH=str(T/'fork-runtime/lib'),HOME=str(O/'compile-home'));(O/'compile-home').mkdir(exist_ok=True)
+ import shutil
+ private=O/'compile-home/fork-private.ini';q=private.with_suffix('.stage');shutil.copyfile(T/'fork.ini',q);os.replace(q,private);cmd[cmd.index('-config')+1]=str(private)
  with (O/'SCRIPT-COMPILE.log').open('w') as log:
   r=subprocess.Popen(cmd,env=env,cwd=O/'compile-home',stdout=log,stderr=log);deadline=time.monotonic()+40
   while r.poll() is None:
