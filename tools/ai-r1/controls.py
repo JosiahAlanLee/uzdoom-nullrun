@@ -13,9 +13,10 @@ def log():return (s.root/'log-proof.txt').read_text(errors='replace')
 try:
  s.sleep(3)
  if mode=='save':
-  s.key(1073741884);s.sleep(.5);assert 'AI_FLAGS pass=1' in log() and 'AI_MASTER_RESTORE pass=1' in log()
+  s.key(1073741884);s.sleep(3);assert 'AI_FLAGS pass=1' in log() and 'AI_MASTER_RESTORE pass=1' in log()
   s.key(112);s.sleep(.4);before=re.findall(r'AI_SAVE_STATE tic=(\d+) hash=(-?\d+)',log())[-1];s.key(1073741886);s.sleep(1);s.key(112);s.sleep(2);s.key(1073741890);s.sleep(3)
-  restored=re.findall(r'AI_SAVE_RESTORED tic=(\d+) hash=(-?\d+)',log());assert restored,'No savegame restore callback';result.update(before=before,restored=restored[-1],state_hash_equal=before[1]==restored[-1][1]);assert result['state_hash_equal'],result
+  from save_report import analyze
+  result.update(analyze(s.root))
  elif mode=='doors':
   s.sleep(7);result['states']=re.findall(r'AI_REAL_DOOR .*',log());assert len(result['states'])==2 and all('pass=1' in x for x in result['states']),result
  else:

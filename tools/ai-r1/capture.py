@@ -1,5 +1,5 @@
 from pathlib import Path
-import os,sys,zipfile,resource,json,time,signal
+import os,sys,zipfile,resource,json,time,signal,re
 resource.setrlimit(resource.RLIMIT_AS,(8*1024**3,12*1024**3));O=Path('/home/echevarian/dev/shared/codex/nullrun-combined-20261104/ai-r1');H=O/'tests/mobs';sys.path.insert(0,str(H));from capture_run import Session
 from guard import install
 install(Session)
@@ -17,4 +17,6 @@ finally:
  try:s.close()
  finally:
   if s.p.poll() is None:os.killpg(s.p.pid,signal.SIGKILL);s.p.wait()
+text=(s.root/'log-proof.txt').read_text();assert all(('AI_REVIEW_PHASE phase='+str(i)) in text for i in [1,2,3]),'Missing review scene transition';assert re.search(r'AI_REVIEW_HUNTER[^\n]*room=0',text),'Missing actual hunter demonstration'
+assert 'AI_REVIEW_WALL pass=1' in text,'No observed movement back toward a wall'
 (O/'CAPTURE.json').write_text(json.dumps(dict(root=str(s.root),first_tic=first,seconds=time.monotonic()-start),indent=2));print(s.root)
