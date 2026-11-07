@@ -4,6 +4,7 @@
 #include "nr_clock.h"
 #include "nr_limits.h"
 #include "c_cvars.h"
+#include "c_console.h"
 #include "i_time.h"
 #include "doomstat.h"
 #include "g_levellocals.h"
@@ -72,9 +73,9 @@ const char* rejectReasons[]={"unsupported-address","bad-name","bad-args","range"
 bool warn(unsigned cat) { auto& w=warnings[cat];++w.total;double t=I_msTimeF();if(t<w.next)return false;w.next=t+NR_OSC_WARN_THROTTLE_MS;return true; }
 void reject(const char* addr,const char* reason) {
     ++rejected;unsigned k=0;for(;k<14 && strcmp(reason,rejectReasons[k]);++k){}
-    if(warn(13+k))Printf("NR_OSC: rejected %s: %s (total=%llu)\n",addr,reason,(unsigned long long)warnings[13+k].total);
+    if(warn(13+k))Printf(nr_osc_debug ? PRINT_HIGH : PRINT_LOG,"NR_OSC: rejected %s: %s (total=%llu)\n",addr,reason,(unsigned long long)warnings[13+k].total);
 }
-void malformed(NRParseResult r) {++rejected;auto k=unsigned(r);if(warn(k))Printf("NR_OSC: dropped malformed packet: %s (total=%llu)\n",parseReasons[k],(unsigned long long)warnings[k].total);}
+void malformed(NRParseResult r) {++rejected;auto k=unsigned(r);if(warn(k))Printf(nr_osc_debug ? PRINT_HIGH : PRINT_LOG,"NR_OSC: dropped malformed packet: %s (total=%llu)\n",parseReasons[k],(unsigned long long)warnings[k].total);}
 int err() {
 #ifdef _WIN32
 return WSAGetLastError();
@@ -110,7 +111,7 @@ bool ready(int type,int bit) {
     if(bit && !(int(nr_osc_events)&bit))return false;
     sockaddr_in dest;if(!recipient(dest))return false;
     if(!buckets[type].take(I_msTimeF(),rates[type])) {
-        ++droppedOut;if(warn(31))Printf("NR_OSC: outbound rate limit reached; dropping (total=%llu)\n",(unsigned long long)warnings[31].total);return false;
+        ++droppedOut;if(warn(31))Printf(nr_osc_debug ? PRINT_HIGH : PRINT_LOG,"NR_OSC: outbound rate limit reached; dropping (total=%llu)\n",(unsigned long long)warnings[31].total);return false;
     }
     return true;
 }
@@ -120,7 +121,7 @@ void enqueue(const NR_OSC_Message& m) {
     if(!s.n){++droppedOut;return;}
     if(queue.push(s)) {
         ++droppedOut;
-        if(warn(30))Printf("NR_OSC: outbound queue full; dropping oldest (total=%llu)\n",(unsigned long long)warnings[30].total);
+        if(warn(30))Printf(nr_osc_debug ? PRINT_HIGH : PRINT_LOG,"NR_OSC: outbound queue full; dropping oldest (total=%llu)\n",(unsigned long long)warnings[30].total);
     }
 }
 NR_OSC_Message message(const char* addr,const char* tags) {NR_OSC_Message m;m.address=addr;strcpy(m.tags,tags);m.nargs=int(strlen(tags));return m;}
@@ -290,7 +291,7 @@ void NR_OSC_Poll() {
         double dispatchMs=I_msTimeF();
         const char* e=dispatch(m,false,dispatchMs);if(e){reject(!strcmp(e,"bad-name")?"<invalid>":m.address,e);continue;}
         if(events>=NR_OSC_MAX_EVENTS_PER_FRAME || !inbound.take(I_msTimeF(),NR_OSC_IN_RATE_LIMIT)) {
-            ++droppedIn;if(warn(29))Printf("NR_OSC: inbound rate limit reached; dropping (total=%llu)\n",(unsigned long long)warnings[29].total);continue;
+            ++droppedIn;if(warn(29))Printf(nr_osc_debug ? PRINT_HIGH : PRINT_LOG,"NR_OSC: inbound rate limit reached; dropping (total=%llu)\n",(unsigned long long)warnings[29].total);continue;
         }
         ++events;++accepted;sender=from;haveSender=true;
         dispatch(m,true,dispatchMs);
@@ -299,13 +300,13 @@ void NR_OSC_Poll() {
         if(debugLine())Printf("NR_OSC: got %s (%d args)\n",m.address,m.nargs);
     }
     if(reads==NR_OSC_MAX_READS_PER_FRAME)drainPending=true;
-    if(drained && warn(28))Printf("NR_OSC: per-frame inbound packet cap reached; drained %u (total=%llu)\n",drained,(unsigned long long)warnings[28].total);
+    if(drained && warn(28))Printf(nr_osc_debug ? PRINT_HIGH : PRINT_LOG,"NR_OSC: per-frame inbound packet cap reached; drained %u (total=%llu)\n",drained,(unsigned long long)warnings[28].total);
     for(int sent=0;queue.count && sent<NR_OSC_MAX_OUT_PER_FRAME;++sent) {
         Slot& s=queue.front();sockaddr_in dest;
         if(!recipient(dest))++droppedOut;
         else if(!outbound.take(I_msTimeF(),NR_OSC_OUT_RATE_LIMIT)) {
             ++droppedOut;
-            if(warn(31))Printf("NR_OSC: outbound rate limit reached; dropping (total=%llu)\n",(unsigned long long)warnings[31].total);
+            if(warn(31))Printf(nr_osc_debug ? PRINT_HIGH : PRINT_LOG,"NR_OSC: outbound rate limit reached; dropping (total=%llu)\n",(unsigned long long)warnings[31].total);
         }
         else {
 #ifdef _WIN32
