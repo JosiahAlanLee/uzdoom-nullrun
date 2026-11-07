@@ -55,6 +55,7 @@ public:
 	void NextEye(int eyecount) override;
 	void SetSceneRenderTarget(bool useSSAO) override;
 	void ResolveSceneDepth(bool useSSAO) override;
+	void CaptureWaterReflection(int width, int height) override;
 	void UpdateShadowMap() override;
 	void WaitForCommands(bool finish) override;
 	void SetSaveBuffers(bool yes) override;

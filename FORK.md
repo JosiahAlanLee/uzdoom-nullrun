@@ -109,8 +109,14 @@ Fresnel, four slow ripple-normal bands, footprint-limited
 caustic collars and drifting particulate slices. Eye-plane optical weights
 blend over8u. Existing256-prism/16384-row overflow fallback is unchanged.
 
-Reflections trace projected rays against current scene colour/depth. This is
-**not an offscreen planar reflection target**; offscreen lamps are unavailable.
+Water r2 renders a separate half-resolution reflected scene at the selected
+horizontal liquid top, using native plane-mirror handedness and above-plane
+clipping. Ripple UV distortion/elongated filtering break reflected light bands
+into streaks; dielectric Fresnel mixes reflection after absorption. The shadow
+atlas is reused, with no reflected HUD or second postprocess pass.
+`gl_water_planar_reflect` defaults true when water is enabled; false retains R1
+projected-ray SSR. One dominant horizontal plane per eye; other heights fall
+back to SSR. Offscreen geometry is available on the selected planar reflection.
 Vulkan/software retain water physics without this post-processing water look.
 Mod-owned `nr_water_effect_{x,y,z,strength}` and `nr_water_advection_{x,y,z}` provide
 actor/director inputs without writing engine cvars. Advection is accumulated
@@ -122,6 +128,7 @@ The water-r1 trial enables nr_water=1, keeps nr_water_bigthing=0, and appends
 non-solid liquid controls to generated water rooms. An optional
 NRWaterDisturbance actor drives a slowly ramped eclipse/swell. facility-state.json
 records provisional shell DECAY.Tide_Line_Z sources (no dedicated water anchors
-were exported). True planar mirrors, exposure matching, precise mote sizing and
-empirical temporal safety certification remain incomplete. Original fixture:
-`tests/water/README.md`; integration tools: `tools/water-r1/README.md`.
+were exported). Exposure matching, precise mote sizing and empirical temporal
+safety certification remain incomplete. Original fixture:
+`tests/water/README.md`; integration tools: `tools/water-r1/README.md`,
+`tools/water-r2/README.md`.

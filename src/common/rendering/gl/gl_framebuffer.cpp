@@ -437,6 +437,23 @@ void OpenGLFrameBuffer::ResolveSceneDepth(bool useSSAO)
 	gl_RenderState.ResetVertexBuffer();
 }
 
+// Resolve the independent reflected scene before the main eye overwrites it.
+void OpenGLFrameBuffer::CaptureWaterReflection(int width, int height)
+{
+ auto &texture=hw_postprocess.water.Reflection;
+ if (texture.Width!=width || texture.Height!=height)
+  texture={width,height,PixelFormat::Rgba16f};
+ {
+  FGLPostProcessState savedState;
+  glActiveTexture(GL_TEXTURE0);
+  GLRenderer->mBuffers->BlitSceneToTexture();
+  GLPPRenderState state(GLRenderer->mBuffers);
+  state.CopyToTexture(&texture);
+ }
+ SetSceneRenderTarget(false);
+ gl_RenderState.ResetVertexBuffer();
+}
+
 void OpenGLFrameBuffer::UpdateShadowMap()
 {
 	if (mShadowMap.PerformUpdate())

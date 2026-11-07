@@ -915,6 +915,8 @@ struct WaterUniforms
 {
  float InverseViewProjection[16];
  float ViewProjection[16];
+ float ReflectionViewProjection[16];
+ FVector4 ReflectionPlane;
  FVector4 BigThingPosRadius;
  FVector4 WaterDriftParams;
  FVector4 EffectParams;
@@ -928,6 +930,8 @@ struct WaterUniforms
   return {
    { "InverseViewProjection", UniformType::Mat4, offsetof(WaterUniforms, InverseViewProjection) },
    { "ViewProjection", UniformType::Mat4, offsetof(WaterUniforms, ViewProjection) },
+   { "ReflectionViewProjection", UniformType::Mat4, offsetof(WaterUniforms, ReflectionViewProjection) },
+   { "ReflectionPlane", UniformType::Vec4, offsetof(WaterUniforms, ReflectionPlane) },
    { "BigThingPosRadius", UniformType::Vec4, offsetof(WaterUniforms, BigThingPosRadius) },
    { "WaterDriftParams", UniformType::Vec4, offsetof(WaterUniforms, WaterDriftParams) },
    { "EffectParams", UniformType::Vec4, offsetof(WaterUniforms, EffectParams) },
@@ -944,6 +948,10 @@ class PPWater
 public:
  bool Enabled() const;
  void SetVolumes(const std::vector<float> &data, int count, const FVector4 &camera);
+ bool SelectReflectionPlane(float &height) const;
+ void BeginReflection() { Uniforms.ReflectionPlane = FVector4(0,0,0,0); }
+ void SetReflection(float height, const VSMatrix &projection, const VSMatrix &view);
+ PPTexture Reflection = { 1, 1, PixelFormat::Rgba16f };
  void Render(PPRenderState *state);
 private:
  WaterUniforms Uniforms = {};

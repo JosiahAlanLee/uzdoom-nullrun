@@ -1406,6 +1406,46 @@ void PPWater::SetVolumes(const std::vector<float> &data, int count, const FVecto
  }
 }
 
+// One dominant horizontal water plane per eye. Prefer the containing pool,
+// otherwise the closest footprint. Other heights retain the R1 SSR fallback.
+CVAR(Bool, gl_water_planar_reflect, true, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+
+bool PPWater::SelectReflectionPlane(float &height) const
+{
+ if (!Enabled() || !gl_water_planar_reflect) return false;
+ float best = 2048.f;
+ bool found = false;
+ for (size_t at=0; at+7<VolumeData.size(); )
+ {
+  int n=int(VolumeData[at]);
+  if (n<2 || at+4*(n+1)>VolumeData.size()) break;
+  const float *top=&VolumeData[at+4];
+  if (fabs(top[0])<.0001f && fabs(top[1]-1.f)<.0001f && fabs(top[2])<.0001f)
+  {
+   float h=-top[3], score=0.f;
+   if (Uniforms.Camera.Y>h+.1f)
+   {
+    for (int j=2;j<n;j++) {
+     const float *p=&VolumeData[at+4*(j+1)];
+     score=std::max(score,p[0]*Uniforms.Camera.X+p[2]*Uniforms.Camera.Z+p[3]);
+    }
+    score+=.001f*fabs(Uniforms.Camera.Y-h);
+    if (score<best) { best=score; height=h; found=true; }
+   }
+  }
+  at+=4*(n+1);
+ }
+ return found;
+}
+
+void PPWater::SetReflection(float height, const VSMatrix &projection, const VSMatrix &view)
+{
+ VSMatrix vp=projection;
+ vp.multMatrix(view);
+ vp.copy(Uniforms.ReflectionViewProjection);
+ Uniforms.ReflectionPlane=FVector4(height,1.f,0.f,0.f);
+}
+
 void PPWater::Render(PPRenderState *state)
 {
  if (!Enabled() || !Uniforms.VolumeCount) return;
@@ -1428,6 +1468,7 @@ void PPWater::Render(PPRenderState *state)
  state->SetInputCurrent(0);
  state->SetInputTexture(1, &hw_postprocess.customShaders.DepthTexture);
  state->SetInputTexture(2, &Volumes);
+ state->SetInputTexture(3, &Reflection, PPFilterMode::Linear);
  state->SetOutputNext();
  state->SetNoBlend();
  state->Draw();

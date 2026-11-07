@@ -76,6 +76,7 @@ layout(location=0) out vec4 FragColor;
 layout(binding=0) uniform sampler2D Scene;
 layout(binding=1) uniform sampler2D Depth;
 layout(binding=2) uniform sampler2D Volumes;
+layout(binding=3) uniform sampler2D PlanarReflection;
 // Optional 1/2-res planar reflection texture (if bound by Codex; gated by HasPlanarReflection)
 // Planar portal texture integration is separate from this screen-space path.
 
@@ -379,7 +380,18 @@ void main()
 		float fresnel = dielectricFresnel(cosThetaI)*smoothstep(0.,4.,camHeight);
 
 		vec3 reflDir = reflect(ray, normal);
-		vec3 reflColor = sampleScreenSpaceWaterReflection(sceneUV, hit, reflDir, slope);
+		vec3 reflColor;
+        if(ReflectionPlane.y>0.5 && abs(hit.y-ReflectionPlane.x)<.2) {
+            vec4 clip=ReflectionViewProjection*vec4(hit,1.0);
+            vec2 uv=clip.xy/clip.w*.5+.5;
+            // Small slope-driven displacement and elongated footprint preserve
+            // the planar image while breaking lamp highlights into rippled streaks.
+            uv+=slope*vec2(.045,.085);
+            vec2 streak=vec2(slope.x*.012,.0015+abs(slope.y)*.025);
+            reflColor=waterLinear(texture(PlanarReflection,clamp(uv,vec2(.001),vec2(.999))).rgb)*.5;
+            reflColor+=waterLinear(texture(PlanarReflection,clamp(uv+streak,vec2(.001),vec2(.999))).rgb)*.25;
+            reflColor+=waterLinear(texture(PlanarReflection,clamp(uv-streak,vec2(.001),vec2(.999))).rgb)*.25;
+        } else reflColor=sampleScreenSpaceWaterReflection(sceneUV,hit,reflDir,slope);
 
 		// Radiative transfer boundary law: (1 - F) * L_underwater + F * L_reflection
 		rgb = mix(rgb, reflColor, fresnel);

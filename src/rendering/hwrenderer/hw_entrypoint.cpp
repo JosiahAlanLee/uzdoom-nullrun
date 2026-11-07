@@ -404,6 +404,53 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 //
 //-----------------------------------------------------------------------------
 
+// Independent half-resolution planar scene. Reuses the native plane-mirror
+// handedness/clip convention, not the basin floor's mirror portal. No HUD,
+// postprocess, recursive water pass or second shadow-atlas update is performed.
+static void RenderWaterReflection(HWDrawInfo *main, FRenderState &state)
+{
+ auto &water=hw_postprocess.water;
+ water.BeginReflection();
+ float height;
+ if (!water.SelectReflectionPlane(height)) return;
+ auto reflected=main->Viewpoint;
+ reflected.Pos.Z=2*height-reflected.Pos.Z;
+ reflected.OffPos.Z=2*height-reflected.OffPos.Z;
+ reflected.ViewActor=nullptr;
+ reflected.showviewer=true;
+ auto di=HWDrawInfo::StartDrawInfo(main->Level,nullptr,reflected,nullptr);
+ di->Set3DViewport(state);
+ int width=std::max(1,screen->mSceneViewport.width/2);
+ int heightPixels=std::max(1,screen->mSceneViewport.height/2);
+ state.SetViewport(0,0,width,heightPixels);
+ state.SetScissor(0,0,width,heightPixels);
+ di->SetViewArea();
+ di->SetFullbrightFlags(main->Viewpoint.camera->player);
+ di->VPUniforms.mProjectionMatrix=main->VPUniforms.mProjectionMatrix;
+ di->ProjectionMatrix2=main->ProjectionMatrix2;
+ di->SetClipHeight(height,1.f);
+ int oldFlag=portalState.PlaneMirrorFlag,oldMode=portalState.PlaneMirrorMode;
+ portalState.PlaneMirrorFlag=1;
+ portalState.PlaneMirrorMode=1;
+ std::swap(screen->instack[sector_t::floor],screen->instack[sector_t::ceiling]);
+ di->SetupView(state,reflected.Pos.X,reflected.Pos.Y,reflected.Pos.Z,false,true);
+ water.SetReflection(height,di->VPUniforms.mProjectionMatrix,di->VPUniforms.mViewMatrix);
+ // Mirroring is represented by the matrix; BSP uses the reflected vertical ray.
+ di->Viewpoint.ViewVector3D.Z=-di->Viewpoint.ViewVector3D.Z;
+ di->ProcessScene(false);
+ std::swap(screen->instack[sector_t::floor],screen->instack[sector_t::ceiling]);
+ portalState.PlaneMirrorFlag=oldFlag;
+ portalState.PlaneMirrorMode=oldMode;
+ di->EndDrawInfo();
+ screen->CaptureWaterReflection(width,heightPixels);
+ // Start main eye afresh, including clip uniforms and native G-buffer state.
+ main->mClipper->Clear(); main->mClipper->SetViewpoint(main->Viewpoint);
+ main->vClipper->Clear(); main->vClipper->SetViewpoint(main->Viewpoint);
+ main->rClipper->Clear(); main->rClipper->SetViewpoint(main->Viewpoint);
+ main->Set3DViewport(state);
+ main->SetupView(state,main->Viewpoint.Pos.X,main->Viewpoint.Pos.Y,main->Viewpoint.Pos.Z,false,false);
+}
+
 sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bounds, float fov, float ratio, float fovratio, bool mainview, bool toscreen)
 {
 	auto& RenderState = *screen->RenderState();
@@ -484,6 +531,19 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 			hw_postprocess.customShaders.BeginScene();
 			if (hw_postprocess.water.Enabled()) CollectWater(camera->Level, vp.Pos);
 			else SetWaterState(0, 0, false);
+		}
+
+		if (mainview && hw_postprocess.water.Enabled())
+		{
+			// Reflection uses the normal scene target; main G-buffer remains separate.
+			RenderState.SetPassType(NORMAL_PASS);
+			RenderState.EnableDrawBuffers(1);
+			screen->SetSceneRenderTarget(false);
+			RenderWaterReflection(di,RenderState);
+			bool useSSAO=(gl_ssao!=0);
+			screen->SetSceneRenderTarget(useSSAO);
+			RenderState.SetPassType(useSSAO?GBUFFER_PASS:NORMAL_PASS);
+			RenderState.EnableDrawBuffers(RenderState.GetPassDrawBufferCount(),true);
 		}
 
 		if (mainview && hw_postprocess.customShaders.NeedsDepth())
