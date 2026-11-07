@@ -199,6 +199,7 @@ static const char *shaderBindings = R"(
 		vec4 uNrClockExt;
             vec4 uNrPlate;
             vec4 uNrPlateModes;
+            vec4 uNrEnvironment;
 		vec4 uClipLine;
 
 		float uGlobVis;			// uGlobVis = R_GetGlobVis(r_visibility) / 32.0

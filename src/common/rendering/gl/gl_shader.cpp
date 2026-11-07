@@ -315,6 +315,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 			vec4 uNrClockExt;
             vec4 uNrPlate;
             vec4 uNrPlateModes;
+            vec4 uNrEnvironment;
 			vec4 uClipLine;
 
 			float uGlobVis;			// uGlobVis = R_GetGlobVis(r_visibility) / 32.0

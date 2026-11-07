@@ -107,6 +107,7 @@ int HWViewpointBuffer::SetViewpoint(FRenderState &di, HWViewpointUniforms *vp)
     memcpy(&vp->mNrClockExt, NRClock::ShaderSnapshot.ext, 16);
     memcpy(&vp->mNrPlate, NRPlate::Snapshot.drive, 16);
     memcpy(&vp->mNrPlateModes, NRPlate::Snapshot.modes, 16);
+    NREnvironment::Read(&vp->mNrEnvironment.X);
 #ifdef NR_OSC_TEST_PROBE
     NRClock::TraceViewpoint(&vp->mNrClock.X, &vp->mNrClockExt.X);
 #endif

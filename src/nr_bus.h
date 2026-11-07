@@ -26,3 +26,5 @@ struct alignas(16) ShaderData { float clock[4]{}; float ext[4]{}; };
 extern ShaderData ShaderSnapshot; // zero while disabled; one coherent publish per frame
 void TraceViewpoint(const float* clock,const float* ext); // test build only
 }
+
+namespace NREnvironment { void Read(float out[4]); }

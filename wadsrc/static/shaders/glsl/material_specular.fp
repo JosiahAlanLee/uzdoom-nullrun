@@ -58,11 +58,19 @@ vec2 lightAttenuation(int i, vec3 normal, vec3 viewdir, float lightcolorA, float
 	return vec2(attenuation, ((uModelFeatures & 2) != 0 ? specularAttenuation : attenuation) * specularLevel * pow(specAngle, phExp));
 }
 
+// Approximate monochromatic sodium only for its narrow amber spectrum.
+// Apply per-light rather than bleaching the white player lamp / ambient albedo.
+vec3 NREnvSpectral(Material material,vec3 lightRGB,float attenuation){
+ if(uNrEnvironment.x<61. || uNrEnvironment.x>63. || uNrEnvironment.w<=0. || lightRGB.r<=.001 || lightRGB.b>lightRGB.r*.035 || lightRGB.g<lightRGB.r*.48 || lightRGB.g>lightRGB.r*.80)return vec3(0);
+ float grey=dot(material.Base.rgb,vec3(.2126,.7152,.0722));
+ return (vec3(grey)-material.Base.rgb)*lightRGB*attenuation*.85*uNrEnvironment.w;
+}
 vec3 ProcessMaterialLight(Material material, vec3 color)
 {
 	vec4 dynlight = uDynLightColor;
 	vec4 specular = vec4(0.0, 0.0, 0.0, 1.0);
 
+	vec3 spectral=vec3(0);
 	vec3 normal = material.Normal;
 	vec3 viewdir = normalize(uCameraPos.xyz - pixelpos.xyz);
 
@@ -77,6 +85,7 @@ vec3 ProcessMaterialLight(Material material, vec3 color)
 				vec4 lightcolor = lights[i+1];
 				vec2 attenuation = lightAttenuation(i, normal, viewdir, lightcolor.a, material.Glossiness, material.SpecularLevel);
 				dynlight.rgb += lightcolor.rgb * attenuation.x;
+                spectral+=NREnvSpectral(material,lightcolor.rgb,attenuation.x);
 				specular.rgb += lightcolor.rgb * attenuation.y;
 			}
 
@@ -110,7 +119,7 @@ vec3 ProcessMaterialLight(Material material, vec3 color)
 		specular.rgb = clamp(desaturate(specular).rgb, 0.0, 1.4);
 	}
 
-	vec3 frag = material.Base.rgb * dynlight.rgb + material.Specular * specular.rgb;
+	vec3 frag = material.Base.rgb * dynlight.rgb + material.Specular * specular.rgb + spectral;
 
 	if (uLightIndex >= 0)
 	{

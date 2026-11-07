@@ -445,3 +445,13 @@ DEFINE_ACTION_FUNCTION_NATIVE0(_NRPlate,SetDrive,nullptr) {
 
 DEFINE_ACTION_FUNCTION_NATIVE0(_NRPlate,GetPhase,nullptr){PARAM_PROLOGUE;ACTION_RETURN_FLOAT(NRPlate::Snapshot.drive[0]);}
 DEFINE_ACTION_FUNCTION_NATIVE0(_NRPlate,GetSub,nullptr){PARAM_PROLOGUE;ACTION_RETURN_FLOAT(NRPlate::Snapshot.drive[1]);}
+
+// Environment material controls are package cvars; absent package leaves the layer off.
+namespace NREnvironment { void Read(float out[4]) {
+ auto* enabled=FindCVar("nr_env_growth",nullptr);auto* strength=FindCVar("nr_env_growth_strength",nullptr);auto* lamps=FindCVar("nr_env_lamps",nullptr);
+ out[0]=primaryLevel?float(primaryLevel->levelnum):0;
+ out[1]=enabled&&enabled->GetGenericRep(CVAR_Bool).Bool?1.f:0.f;
+ out[2]=strength?std::clamp(strength->GetGenericRep(CVAR_Float).Float,0.f,1.f):0.f;
+ static double lastMs=0, lampMix=0;double now=I_msTimeF();double dt=lastMs?std::clamp((now-lastMs)/1000.,0.,.1):0;lastMs=now;
+ double target=lamps&&lamps->GetGenericRep(CVAR_Bool).Bool?1.:0.;lampMix+=std::clamp(target-lampMix,-dt/1.2,dt/1.2);out[3]=float(lampMix);
+}}
