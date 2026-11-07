@@ -16,3 +16,5 @@ struct NR_OSC native
 {
     native static void SendEvent(String name, int arg1 = 0, int arg2 = 0, int arg3 = 0);
 }
+
+struct NRHeavy native { native static void SetInputs(double section,double intensity,double menace,double room,double seed); native static void SetGain(double gain); native static double GetBeat(); native static bool IsPlaying(); }

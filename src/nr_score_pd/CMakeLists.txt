@@ -1,0 +1,15 @@
+# Generate from the reviewed Pd sources; runtime has no Pd/Python dependency.
+find_program(NR_HVCC NAMES hvcc HINTS /home/echevarian/dev/shared/claude/tools/hvcc-venv/bin REQUIRED)
+file(GLOB NR_PD_PATCHES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.pd")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${NR_PD_PATCHES})
+execute_process(COMMAND "${NR_HVCC}" "${CMAKE_CURRENT_SOURCE_DIR}/nr_score.pd" -n nr_score -g c -o "${CMAKE_CURRENT_BINARY_DIR}/generated" --copyright "Null Run score: Argon and Josiah Alan Lee, GPL-3.0-or-later. Generated with Wasted Audio hvcc; runtime support retains its original ISC notices." RESULT_VARIABLE NR_HV_RESULT OUTPUT_VARIABLE NR_HV_LOG ERROR_VARIABLE NR_HV_ERR)
+if(NOT NR_HV_RESULT EQUAL 0)
+ message(FATAL_ERROR "Heavy generation failed: ${NR_HV_LOG} ${NR_HV_ERR}")
+endif()
+file(GLOB NR_HV_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/generated/c/*.c" "${CMAKE_CURRENT_BINARY_DIR}/generated/c/*.cpp")
+add_library(nr_heavy_dsp STATIC ${NR_HV_SOURCES} ../nr_heavy_dsp.cpp)
+target_include_directories(nr_heavy_dsp PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/generated/c" "${CMAKE_CURRENT_SOURCE_DIR}/..")
+# Pd's native 64-sample scheduling is the comparison reference.
+target_compile_definitions(nr_heavy_dsp PUBLIC HV_SIMD_NONE=1)
+add_executable(nr_heavy_render ../../tools/heavy-score-r1/render.cpp)
+target_link_libraries(nr_heavy_render PRIVATE nr_heavy_dsp)

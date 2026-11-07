@@ -132,3 +132,26 @@ were exported). Exposure matching, precise mote sizing and empirical temporal
 safety certification remain incomplete. Original fixture:
 `tests/water/README.md`; integration tools: `tools/water-r1/README.md`,
 `tools/water-r2/README.md`.
+
+## Embedded Heavy / Pure Data score
+
+The Null Run fork can synthesize Argon's reviewed six-patch Pd score in one
+Heavy context on the existing stereo music stream. `nr_music_mode` preserves
+numeric compatibility: `0`/`stems`, `1`/`live`, `2`/`heavy`. The delivered Heavy
+trial defaults its fork launcher to mode2; other mods do not start a context
+without the game-side driver. Explicit VCV/Pd launchers remain available.
+
+CMake runs hvcc0.17.3 at build time (`NR_HVCC` selects the compiler). The executable
+needs no Pd or Python to synthesize. Reviewed Pd files are in `src/nr_score_pd`;
+generated runtime support retains its original notices. The engine wrapper uses
+48k stereo float and64-frame DSP quanta. Main-thread game values reach the audio
+thread as atomic scalars; only the callback touches the Heavy context. Custom
+stream pause/volume and audio-backend shutdown are honored. `nr_heavy_stats`
+reports thread CPU, callback deadlines and actual OpenAL underrun restarts.
+
+The fork-only game driver supplies section/progress, combat intensity, the AI
+menace gauge, room archetype and deterministic seed. Impact ducking remains a
+post-DSP gain. Chladni material animation uses the stream playback clock in Heavy
+mode; existing live/stems clocks are retained. Stock binaries retain stems.
+`nr_heavy_render` links the exact DSP wrapper for fixed-input offline comparisons.
+See `tools/heavy-score-r1/README.md` and its trial evidence for measured limits.

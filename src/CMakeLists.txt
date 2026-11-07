@@ -796,6 +796,7 @@ set (PCH_SOURCES
 	nr_osc.cpp
 	nr_clock.cpp
 	nr_bus.cpp
+	nr_heavy.cpp
 	d_main.cpp
 	d_defcvars.cpp
 	d_anonstats.cpp
@@ -1282,7 +1283,9 @@ set( GAME_SOURCES
 set( GAME_NONPCH_SOURCES ${GAME_SOURCES} )
 list( REMOVE_ITEM GAME_NONPCH_SOURCES ${PCH_SOURCES} )
 
+add_subdirectory(nr_score_pd)
 add_executable( zdoom MACOSX_BUNDLE ${GAME_SOURCES} )
+target_link_libraries(zdoom nr_heavy_dsp)
 # Explicit test-only cvars exercise OSC flag gates absent from the four stock cvars.
 option(NR_OSC_TEST_CVARS "Compile OSC integration-test cvars (never ship)" OFF)
 if(NR_OSC_TEST_CVARS)

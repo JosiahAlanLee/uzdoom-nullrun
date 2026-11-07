@@ -1,3 +1,4 @@
+#include "nr_heavy.h"
 /*
 ** oalsound.cpp
 **
@@ -521,6 +522,7 @@ public:
 			ok = (getALError() == AL_NO_ERROR) && (queued > 0);
 			if(ok)
 			{
+				NRHeavy::Underrun(this);
 				alSourcePlay(Source);
 				ok = (getALError()==AL_NO_ERROR);
 			}
