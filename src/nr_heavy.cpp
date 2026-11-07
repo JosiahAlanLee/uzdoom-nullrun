@@ -47,7 +47,7 @@ namespace NRHeavy {
  void Update(){
   if(!Requested()||!MusicEnabled()){if(stream||failed)Shutdown();return;}
   if(stream){stream->SetVolume(.68f*gain.load());return;}if(failed)return;
-  S_StopMusic(true);dsp=std::make_unique<NRHeavyDSP>(48000);if(!dsp->Ready()){dsp.reset();return;}
+  const bool keepPaused=paused;S_StopMusic(true);paused=keepPaused;dsp=std::make_unique<NRHeavyDSP>(48000);if(!dsp->Ready()){dsp.reset();return;}
   calls=0;frames=0;cpuNs=0;wallMaxNs=0;late=0;underruns=0;
   stream=S_CreateCustomStream(16384,48000,2,MusicSamplesFloat,Fill,nullptr);
   observed.store(stream);if(stream)stream->SetPaused(paused);
