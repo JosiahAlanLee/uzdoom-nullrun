@@ -41,8 +41,9 @@ class NROccluderBrain play
     int FarFromPostTics;
     int OutOfTerritoryTics;
     bool LeashedReturning;
+    bool RearSweepPending;
 
-    Array<int> HeadshotTics;
+    Array<int> HeadshotTics;int FeintUntil;
     int LastAttack1;
     int LastAttack2;
 
@@ -69,7 +70,7 @@ class NROccluderBrain play
             if ((level.time - HeadshotTics[i]) > HEADSHOT_WIN_TICS)
                 HeadshotTics.Delete(i);
         }
-        HeadshotTics.Push(level.time);
+        HeadshotTics.Push(level.time);if(HeadshotTics.Size()>=2)FeintUntil=level.time+HEADSHOT_WIN_TICS;
         Console.PrintfEx(PRINT_LOG|PRINT_NONOTIFY,"NR_AI_OCC_HEADBAIT tic=%d mob=%p count4s=%d dmg=0", level.time, Mob, HeadshotTics.Size());
         return 0;
     }
@@ -152,10 +153,10 @@ class NROccluderBrain play
         }
 
         int choice = NR_OCC_ATK_SLAM;
-        if (HeadshotTics.Size() >= 2 && dist <= 135.0)
+        if ((HeadshotTics.Size() >= 2 || level.time<FeintUntil) && dist <= 135.0)
         {
             choice = NR_OCC_ATK_FEINT;
-            HeadshotTics.Clear();
+            HeadshotTics.Clear();FeintUntil=0;
         }
         else if (relAngleDeg > REAR_ARC_DEG || (dist >= 100.0 && dist <= 160.0))
         {
@@ -205,7 +206,7 @@ class NRVisitorStalkerBrain play
     Actor Visitor;
     NRSensorMemory Memory;
     int TargetRoomId;
-    int BackstageUntilTic;
+    int BackstageUntilTic,BackstageStartedTic;bool BackstageLast;
     int HighMenaceAccumTics;
     int WaypointCycleIdx;
 
@@ -232,6 +233,10 @@ class NRVisitorStalkerBrain play
         if (!Visitor || Visitor.Health <= 0 || !p || !pool || pool.Rooms.Size() == 0)
             return;
 
+        let gauge=NRAIDirector.Get().Menace;
+        if(IsBackstage()&&level.time-BackstageStartedTic>=BACKSTAGE_MIN_TICS&&gauge.Rolling3MinMean<.45)BackstageUntilTic=level.time;
+        if(BackstageLast&&!IsBackstage())Console.PrintfEx(PRINT_LOG|PRINT_NONOTIFY,"NR_AI_BREATHER_RETURN tic=%d duration=%d mean=%.3f",level.time,level.time-BackstageStartedTic,gauge.Rolling3MinMean);
+        BackstageLast=IsBackstage();
         int vRoom = pool.FindRoom(Visitor.Pos);
         int pRoom = pool.FindRoom(p.Pos);
 
@@ -240,14 +245,14 @@ class NRVisitorStalkerBrain play
         {
             if (currentMenace > HIGH_MENACE_THRESH)
                 HighMenaceAccumTics += 1;
-            else if(false)HighMenaceAccumTics+=0;
             else
                 HighMenaceAccumTics = max(0, HighMenaceAccumTics - 1);
 
             if (HighMenaceAccumTics >= HIGH_MENACE_LIMIT_TICS)
             {
                 HighMenaceAccumTics = 0;
-                BackstageUntilTic = level.time + Random[NRAIVisitor](BACKSTAGE_MIN_TICS, BACKSTAGE_MAX_TICS);
+                BackstageStartedTic=level.time;
+                BackstageUntilTic = level.time + (NRAIDirector.Get().Menace.Rolling3MinMean<.55?BACKSTAGE_MIN_TICS:Random[NRAIVisitor](BACKSTAGE_MIN_TICS, BACKSTAGE_MAX_TICS));
                 TargetRoomId = PickBackstageRoom(pRoom, pool);
                 Console.PrintfEx(PRINT_LOG|PRINT_NONOTIFY,"NR_AI_VISITOR_BACKSTAGE tic=%d targetRoom=%d until=%d",
                     level.time, TargetRoomId, BackstageUntilTic);
@@ -327,21 +332,8 @@ class NRVisitorStalkerBrain play
 
     int PickBackstageRoom(int playerRoom, NRSoundPool pool) const
     {
-        int bestRoom = 0;
-        int bestHops = -1;
-        for (int r = 0; r < pool.Rooms.Size(); r++)
-        {
-            Array<int> pPath, rPath;
-            if (pool.ShortestPortalPath(playerRoom, r, pPath, rPath))
-            {
-                int hops = pPath.Size();
-                if (hops >= 2 && hops > bestHops)
-                {
-                    bestHops = hops;
-                    bestRoom = r;
-                }
-            }
-        }
+        int bestRoom=pool.FindRoom(Visitor.Pos),bestHops=999;double bestCost=1e12;
+        for(int r=0;r<pool.Rooms.Size();r++){Array<int> pp,rr;if(!pool.ShortestPortalPath(playerRoom,r,pp,rr)||pp.Size()<2)continue;bool open=true;for(int k=0;k<pp.Size();k++)if(pool.Portals[pp[k]].IsClosed())open=false;if(!open)continue;int h,c;double cost=pool.AcousticDistance(Visitor.Pos,pool.FindRoom(Visitor.Pos),pool.Rooms[r].Center,r,h,c);if(pp.Size()<bestHops||(pp.Size()==bestHops&&cost<bestCost)){bestRoom=r;bestHops=pp.Size();bestCost=cost;}}
         return bestRoom;
     }
 }
@@ -365,6 +357,7 @@ class NRMenaceGauge play
 
     // Solo first-encounter flags indexed by ENRCreatureArchetype
     bool FirstEncounterCompleted[5];
+    Actor LessonActor[5];int LessonUntil[5];
 
     void Init()
     {
@@ -377,7 +370,7 @@ class NRMenaceGauge play
         SampleCount = 0;
         Rolling3MinMean = 0.42;
         for (int i = 0; i < 180; i++) Samples1Hz[i] = 0.42;
-        for (int k = 0; k < 5; k++) FirstEncounterCompleted[k] = false;
+        for (int k = 0; k < 5; k++){FirstEncounterCompleted[k] = false;LessonActor[k]=null;LessonUntil[k]=0;}
     }
 
     void NotifyCreatureAttack()
@@ -394,6 +387,14 @@ class NRMenaceGauge play
         if (activeOtherArchetypesInRoom > 0) return false;
         FirstEncounterCompleted[archetype] = true;
         return true;
+    }
+
+    bool Admit(NRSensorMemory mem,Array<NRSensorMemory> memories){
+     if(!mem||mem.Archetype<0||mem.Archetype>=5)return true;int arch=mem.Archetype;
+     for(int i=0;i<5;i++){if(LessonActor[i]&&(LessonActor[i].Health<=0||level.time>=LessonUntil[i])){FirstEncounterCompleted[i]=true;LessonActor[i]=null;}if(LessonActor[i]&&LessonActor[i]!=mem.Owner)return false;}
+     if(FirstEncounterCompleted[arch])return true;
+     for(int i=0;i<memories.Size();i++){let other=memories[i];if(other!=mem&&other.HasLKP&&other.Owner&&other.Owner.Health>0&&other.Owner.Distance2D(mem.Owner)<512)return false;}
+     if(!LessonActor[arch]){LessonActor[arch]=mem.Owner;LessonUntil[arch]=level.time+140;Console.PrintfEx(PRINT_LOG|PRINT_NONOTIFY,"NR_AI_LESSON tic=%d archetype=%d owner=%p until=%d",level.time,arch,mem.Owner,LessonUntil[arch]);}return true;
     }
 
     void TickGauge(PlayerPawn p, NRSoundPool pool, Array<NRSensorMemory> memories, NRVisitorStalkerBrain visitorBrain)
@@ -417,8 +418,7 @@ class NRMenaceGauge play
         {
             let mem = memories[i];
             if (!mem || !mem.Owner || mem.Owner.Health <= 0) continue;
-            if (visitorBrain && visitorBrain.Visitor == mem.Owner && visitorBrain.IsBackstage())
-                continue;
+            bool backstage=visitorBrain&&visitorBrain.Visitor==mem.Owner&&visitorBrain.IsBackstage();
 
             int hops = 0, closed = 0;
             double d = pool ? pool.AcousticDistance(mem.Owner.Pos, mem.CurrentRoom, p.Pos, pRoom, hops, closed)
@@ -426,7 +426,7 @@ class NRMenaceGauge play
             if (d < minAcoustDist) minAcoustDist = d;
             if (hops < minHops) minHops = hops;
 
-            if (mem.HasLKP) anyThreatAwake = true;
+            if (mem.HasLKP&&!backstage) anyThreatAwake = true;
 
             double relAng = NRAIConst.AbsAng(p.Angle, p.AngleTo(mem.Owner));
             if (d <= 640.0 && relAng <= 50.0 && p.CheckSight(mem.Owner))
@@ -448,7 +448,7 @@ class NRMenaceGauge play
         // 4. Player health deficit (0.0 .. 0.22) + baseline sector dread
         double hpDeficit = clamp((100.0 - p.Health) / 100.0, 0.0, 1.0);
         double hpTerm = hpDeficit * 0.22;
-        double sectorFloor = (visitorHunting || anyThreatAwake) ? 0.14 : 0.04;
+        double sectorFloor = (visitorBrain&&visitorBrain.Visitor&&visitorBrain.Visitor.Health>0) ? .20 : anyThreatAwake ? .14 : .04;
 
         InstantTarget = clamp(proxTerm + losTerm + atkTerm + hpTerm + sectorFloor, 0.0, 1.0);
 

@@ -39,6 +39,7 @@ class NRSquadMemberState play
     int CoverTics;
     Vector3 GoalPos;
     Vector3 CoverPos;
+    int GoalUntil;Vector3 GoalAnchor;
 
     // Fairness & bark tracking
     int FirstSeenByPlayerTic;
@@ -203,7 +204,7 @@ class NRArmatureSquad play
         double angFromPlayerView = NRAIConst.AbsAng(p.Angle, p.AngleTo(m.Mob));
         if (angFromPlayerView > 90.0)
         {
-            if ((level.time - m.LastCueTic) > 70)
+            if (LoopMob(m.Mob).Mode==0&&(level.time - m.LastCueTic) > 70)
             {
                 m.Role = NR_ROLE_ENGAGE;
                 EmitCommittedBark(m, NR_BARK_ENGAGING, pool);
@@ -275,6 +276,9 @@ class NRArmatureSquad play
     bool TrySetupDoorwayAmbush(PlayerPawn p, NRSoundPool pool)
     {
         if (!p || !pool || AmbushActive) return false;
+        // A trap is a lost-contact plan, never a cancellation of a fair visible
+        // melee wind-up. Keep committed attack/recovery timing intact.
+        for(int k=0;k<Members.Size();k++){let a=LoopMob(Members[k].Mob);if(!a||a.Health<=0)continue;if(a.CheckSight(p)||Members[k].InWindupOrContact||a.Mode==2||a.Mode==6||a.Mode>=20)return false;}
         if (MetArmatureCount < 1) return false;
         if (LastAmbushTic > 0 && (level.time - LastAmbushTic) < AMBUSH_COOLDOWN_TICS) return false;
         if (Members.Size() < 2) return false;
@@ -346,9 +350,10 @@ class NRArmatureSquad play
                     m.Role = NR_ROLE_AMBUSH_LURE;
                     m.IdleMuted = false;
                     m.AmbushPortalId = pid;
-                    m.GoalPos = sideP.Pos;
+                    int sideRoom=sideP.RoomU==farRoom?sideP.RoomV:sideP.RoomU;Vector2 intoSide=sideP.Pos.XY+sideP.NormalUV*(sideP.RoomU==farRoom?64:-64);m.GoalPos=(intoSide.X,intoSide.Y,pool.Rooms[sideRoom].FloorZ);
                     m.LureNextPulseTic = level.time + 35;
                 }
+                else {m.Role=NR_ROLE_HOLD_EXIT;m.IdleMuted=true;m.GoalPos=m.Mob.Pos;}
             }
             Console.PrintfEx(PRINT_LOG|PRINT_NONOTIFY,"NR_AI_AMBUSH_SETUP tic=%d squad=%d portal=%d posts=%d", level.time, SquadId, pid, postCount);
             return true;
@@ -390,7 +395,8 @@ class NRArmatureSquad play
             }
 
             // Trigger strike when player is within 48 u of threshold
-            if (pDistToDoor <= AMBUSH_STRIKE_DIST)
+            bool posted=false;for(int k=0;k<Members.Size();k++)if(Members[k].Role==NR_ROLE_AMBUSH_WAIT&&(Members[k].Mob.Pos.XY-Members[k].AmbushPost.XY).Length()<24)posted=true;
+            if (posted&&pDistToDoor <= AMBUSH_STRIKE_DIST)
             {
                 AmbushActive = false;
                 SquadAwake = true;
@@ -442,6 +448,7 @@ class NRArmatureSquad play
             // Commit to notice pause first, then emit BARK_FOUND_YOU (>= 0.6 s before first attack)
             for (int i = 0; i < Members.Size(); i++)
             {
+                if(NRAIDirector.Flag('nr_ai_menace')){let d=NRAIDirector.Get();if(!d.Menace.FirstEncounterCompleted[0]&&d.Menace.LessonActor[0]!=Members[i].Mob)continue;}
                 Members[i].Role = NR_ROLE_NOTICE_PAUSE;
                 Members[i].NoticePauseTics = FOUND_YOU_LEAD_TICS;
                 if (Members[i].Memory)
@@ -506,6 +513,7 @@ class NRArmatureSquad play
                     // Preempt surplus token immediately when player HP drops < 40
                     m.HasEngageToken = false;
                     m.InWindupOrContact = false;
+                    let actor=LoopMob(m.Mob);if(actor&&(actor.Mode==2||actor.Mode==6||actor.Mode==20||actor.Mode==21)){Console.PrintfEx(PRINT_LOG|PRINT_NONOTIFY,"NR_AI_TOKEN_REVOKE tic=%d id=%d mode=%d clock=%d",level.time,actor.MobId,actor.Mode,actor.Clock);actor.Mode=0;actor.Clock=0;}
                     m.Role = NR_ROLE_FLANK;
                 }
             }
@@ -519,7 +527,7 @@ class NRArmatureSquad play
             for (int i = 0; i < Members.Size(); i++)
             {
                 let m = Members[i];
-                if (m.HasEngageToken || m.CoverTics > 0 || m.NoticePauseTics > 0) continue;
+                if (!m.Memory.HasLKP || m.HasEngageToken || m.CoverTics > 0 || m.NoticePauseTics > 0) continue;
                 double d = m.Mob.Distance2D(p);
                 if (d < bestDist)
                 {
@@ -561,35 +569,33 @@ class NRArmatureSquad play
             if (m.CoverTics > 0 || m.NoticePauseTics > 0) continue;
 
             flankOrdinal++;
-            // First 2 non-token members flank at +95 deg and -110 deg (inside [60..150] deg band) at 140 u;
+            // Commit a reachable slot long enough to arrive; don't chase a rotating
+            // goal every tic as the primary attacker moves around the player.
+            if(level.time<m.GoalUntil&&(p.Pos.XY-m.GoalAnchor.XY).Length()<48&&(m.Role==NR_ROLE_FLANK||m.Role==NR_ROLE_HOLD_EXIT))continue;
+            // First 2 non-token members take distinct reachable 60..150 degree flank slots;
             // additional non-token members or obstructed flankers hold the nearest doorway exit socket.
             bool assignedFlank = false;
             if (flankOrdinal <= 2)
             {
-                double offsetDeg = (flankOrdinal == 1) ? 95.0 : -110.0;
-                double targetAng = primaryAng + offsetDeg;
-                for (int rTry = 0; rTry < 3; rTry++)
-                {
-                    double rad = 140.0 + (rTry - 1) * 32.0; // 108, 140, 172 u (in [96..192] u)
-                    Vector2 cand = p.Pos.XY + NRAIConst.Dir(targetAng, rad);
-                    if (m.Mob.CheckMove(cand))
-                    {
-                        bool wasFlanking = (m.Role == NR_ROLE_FLANK);
-                        m.Role = NR_ROLE_FLANK;
-                        m.GoalPos = (cand.X, cand.Y, p.Pos.Z);
-                        if (!wasFlanking)
-                            EmitCommittedBark(m, NR_BARK_FLANKING, pool);
-                        assignedFlank = true;
-                        break;
-                    }
+                // Pick the closest distinct flank in the accepted 60..150 degree
+                // band. A fixed +95 first slot forced actors through the engage pack.
+                Vector2 chosen;double bestCost=1e12;
+                for(int side=0;side<2;side++)for(int turn=0;turn<7;turn++)for(int rTry=0;rTry<3;rTry++){
+                    double targetAng=primaryAng+(side==0?1:-1)*(60+turn*15);
+                    Vector2 cand=p.Pos.XY+NRAIConst.Dir(targetAng,108+rTry*32);
+                    double cost=(cand-m.Mob.Pos.XY).Length();if(cost>=bestCost||cost>190||!m.Mob.CheckMove(cand))continue;
+                    bool distinct=true;for(int j=0;j<i;j++)if(Members[j].Role==NR_ROLE_FLANK&&!Members[j].HasEngageToken){Vector2 other=Members[j].GoalPos.XY-p.Pos.XY;if(abs(Actor.deltaangle(targetAng,atan2(other.Y,other.X)))<60)distinct=false;}
+                    if(!distinct)continue;chosen=cand;bestCost=cost;
                 }
+                if(bestCost<1e12){bool wasFlanking=m.Role==NR_ROLE_FLANK;m.Role=NR_ROLE_FLANK;m.GoalPos=(chosen.X,chosen.Y,p.Pos.Z);m.GoalUntil=level.time+140;m.GoalAnchor=p.Pos;if(!wasFlanking)EmitCommittedBark(m,NR_BARK_FLANKING,pool);assignedFlank=true;}
+
             }
 
             if (!assignedFlank)
             {
                 // Hold nearest room exit socket
                 m.Role = NR_ROLE_HOLD_EXIT;
-                m.GoalPos = FindNearestRoomExit(m.Mob.Pos, pRoom, pool);
+                m.GoalPos = FindNearestRoomExit(m.Mob.Pos, pRoom, pool);m.GoalUntil=level.time+140;m.GoalAnchor=p.Pos;
             }
         }
     }

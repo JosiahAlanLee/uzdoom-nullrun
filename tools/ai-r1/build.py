@@ -1,11 +1,13 @@
 from pathlib import Path
 import zipfile,os,shutil,json
 P=Path(__file__).parent/'src';R=Path('/home/echevarian/dev/shared/codex/nullrun-combined-20261104');O=R/'ai-r1';B=R/'demo-v1-7-rc3/trial';T=O/'trial'
-loop=(O/'base-loop.zs').read_text();loop=loop.replace(' void MoveTo(Actor p,double speed){',' Vector3 AIGoal,AIWallGoal;bool AIWalk;int AINotice,AIWallAt,AIVisitorMode;\n void MoveTo(Actor p,double speed){\n if(NRAIHooks.Active()&&AIWalk){NRAIHooks.Walk(self,AIGoal,speed);return;}')
+loop=(O/'base-loop.zs').read_text();loop=loop.replace(' void MoveTo(Actor p,double speed){',' Array<int> AIBlocked,AIBanUntil,AIDetourPath;Vector3 AIDetourOrigin;int AIDetourIndex;Vector3 AIStallGoal,AIStallPos,AIDetour;int AIViaSource,AIViaRoom,AIViaPortal,AIViaUntil;int AIStallAt,AIDetourUntil,AICurrentPortal;Vector3 AIGoal,AIWallGoal;bool AIWalk,AIOwnedStep;double AIOriginalStep;int AINotice,AIWallAt,AIVisitorMode;\n void MoveTo(Actor p,double speed){\n if(NRAIHooks.Active()&&AIWalk){NRAIHooks.Walk(self,AIGoal,speed);return;}')
 loop=loop.replace('if(run.ActiveRoom!=Room||level.time<run.RoomEnteredAt+28)return;','if(NRAIHooks.Active()){if(NRAIHooks.Tick(self,LoopPlayer(p)))return;}else if(run.ActiveRoom!=Room||level.time<run.RoomEnteredAt+28)return;')
+loop=loop.replace('override void Tick(){Super.Tick();if(self is', 'override void Tick(){NRAIHooks.StepFlags(self);Super.Tick();if(self is')
 # Hits must work in rooms the hunters traverse; legacy gating retained when disabled.
 loop=loop.replace('active.ActiveRoom!=Room','(!NRAIHooks.Active()&&active.ActiveRoom!=Room)')
 loop=loop.replace('bool underside=CVar.', 'bool underside=!NRAIHooks.Active()&&CVar.').replace("bool under=CVar.GetCVar('nr_occluder_weakpoint').GetInt()==1", "bool under=!NRAIHooks.Active()&&CVar.GetCVar('nr_occluder_weakpoint').GetInt()==1")
+loop=loop.replace('if(Clock<min(12,hit-18)){CommitAngle=AngleTo(p);Angle+=clamp(deltaangle(Angle,CommitAngle),-3.,3.);}else Angle=CommitAngle;',"if(NRAIDirector.Flag('nr_ai_occluder')&&self is 'LoopOccluder'){if(Clock<min(12,hit-18)){Angle+=clamp(deltaangle(Angle,AngleTo(p)),-3.,3.);CommitAngle=Angle;}else Angle=CommitAngle;}else{if(Clock<min(12,hit-18)){CommitAngle=AngleTo(p);Angle+=clamp(deltaangle(Angle,CommitAngle),-3.,3.);}else Angle=CommitAngle;}")
 loop=loop.replace('NRRaveMix.Tick(self);','NRRaveMix.Tick(self);if(NRAIHooks.Muted(self)){A_StopSound(CHAN_VOICE);A_StopSound(5);}')
 loop=loop.replace('*5.5;',"*(NRAIHooks.Active()?8.5:5.5);")
 loop=loop.replace('Log("HEAD_ARMOUR_BLOCK");return 0;', 'Log("HEAD_ARMOUR_BLOCK");if(NRAIHooks.Active()){let d=NRAIDirector.Get();let b=d?d.FindOccluderBrain(self):null;if(b)b.OnHeadshotBaitHit();}return 0;')

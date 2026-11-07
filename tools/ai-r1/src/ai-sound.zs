@@ -100,6 +100,7 @@ class NRRoomPortal play
     Vector2 NormalUV;
     Sector DoorSector;
     bool ForcedClosed;
+    bool RoomBoundary,DoorSlab;
     Line PortalLine;
 
     bool IsClosed() const
@@ -175,7 +176,7 @@ class NRSoundPool play
             if ((maxX-minX)<1 || (maxY-minY)<1)continue;
 
             let node = new('NRRoomNode');
-            node.RoomId = nextRoomId;
+            node.RoomId = nextRoomId;node.SectorIds.Push(i);
             node.MinX = minX;
             node.MaxX = maxX;
             node.MinY = minY;
@@ -237,7 +238,10 @@ class NRSoundPool play
             Vector2 diff = Rooms[rv].Center.XY - Rooms[ru].Center.XY;
             double dlen = diff.Length();
             portal.NormalUV = dlen > 1.0 ? diff / dlen : (1.0, 0.0);
-            portal.DoorSector = ln.backsector;
+            double ff=ln.frontsector.floorplane.ZAtPoint(mid),bf=ln.backsector.floorplane.ZAtPoint(mid);double fc=ln.frontsector.ceilingplane.ZAtPoint(mid),bc=ln.backsector.ceilingplane.ZAtPoint(mid);
+            portal.PortalLine=ln;portal.DoorSector=fc-ff<bc-bf?ln.frontsector:ln.backsector;
+            portal.DoorSlab=min(fc-ff,bc-bf)<40||portal.DoorSector.SeqName!='';
+            portal.RoomBoundary=portal.DoorSlab||(abs(fc-bc)>=32&&abs(ff-bf)<8)||abs(ff-bf)>=64;
             Portals.Push(portal);
 
             Rooms[ru].PortalIds.Push(portal.EdgeId);
@@ -374,7 +378,7 @@ class NRSoundPool play
             return 1e12;
         }
 
-        outHops = portalPath.Size();
+        outHops = 0;Sector lastClosed,lastBoundary;
         double totalDist = 0.0;
         Vector2 cur = src.XY;
         for (int i = 0; i < portalPath.Size(); i++)
@@ -382,7 +386,8 @@ class NRSoundPool play
             let p = Portals[portalPath[i]];
             totalDist += (p.Pos.XY - cur).Length();
             cur = p.Pos.XY;
-            if (p.IsClosed()) outClosedDoors++;
+            if(p.RoomBoundary&&(!p.DoorSlab||p.DoorSector!=lastBoundary)){outHops++;lastBoundary=p.DoorSector;}
+            if(p.IsClosed()&&(!p.DoorSector||p.DoorSector!=lastClosed)){outClosedDoors++;lastClosed=p.DoorSector;}
         }
         totalDist += (dst.XY - cur).Length();
         return totalDist;
@@ -603,6 +608,7 @@ class NRSensorMemory play
         // 1. Direct visual acquisition
         if (canSee)
         {
+            let director=NRAIDirector.Get();if(!HasLKP&&NRAIDirector.Flag('nr_ai_menace')&&director&&!director.Menace.Admit(self,director.Memories))return false;
             if (!HasLKP) outJustDetected = true;
             outDirectSight = true;
             HasLKP = true;
@@ -622,6 +628,7 @@ class NRSensorMemory play
             RearSenseTics++;
             if (RearSenseTics >= NRAIConst.REAR_SENSE_TICS)
             {
+                let director=NRAIDirector.Get();if(!HasLKP&&NRAIDirector.Flag('nr_ai_menace')&&director&&!director.Menace.Admit(self,director.Memories))return false;
                 if (!HasLKP) outJustDetected = true;
                 HasLKP = true;
                 LKP = p.Pos;
@@ -651,6 +658,7 @@ class NRSensorMemory play
 
         if (PendingSoundTic >= 0 && level.time >= PendingSoundTic)
         {
+            let director=NRAIDirector.Get();if(!HasLKP&&NRAIDirector.Flag('nr_ai_menace')&&director&&!director.Menace.Admit(self,director.Memories))return false;
             if (!HasLKP) outJustDetected = true;
             HasLKP = true;
             if((LKP.XY-PendingSoundPos.XY).Length()>32||LKPRoom!=PendingSoundRoom)InSearch=false;

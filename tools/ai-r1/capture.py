@@ -1,8 +1,11 @@
 from pathlib import Path
 import os,sys,zipfile,resource,json,time,signal
 resource.setrlimit(resource.RLIMIT_AS,(8*1024**3,12*1024**3));O=Path('/home/echevarian/dev/shared/codex/nullrun-combined-20261104/ai-r1');H=O/'tests/mobs';sys.path.insert(0,str(H));from capture_run import Session
+from guard import install
+install(Session)
 p=O/'review-only.pk3'
-with zipfile.ZipFile(p,'w',zipfile.ZIP_DEFLATED) as z:z.writestr('ZSCRIPT',(Path(__file__).parent/'review.zs').read_bytes());z.writestr('MAPINFO','GameInfo{AddEventHandlers="NRAIReview"}')
+with zipfile.ZipFile(p.with_suffix('.stage'),'w',zipfile.ZIP_DEFLATED) as z:z.writestr('ZSCRIPT',(Path(__file__).parent/'review.zs').read_bytes());z.writestr('MAPINFO','GameInfo{AddEventHandlers="NRAIReview"}')
+os.replace(p.with_suffix('.stage'),p)
 os.environ.update(V41_CANDIDATE=str(O/'trial'),NR9_FORK='1',NR9_MAP='61',NR_CAPTURE_SIZE='1920x1080',NR_NATIVE_MUSIC='1',V6_TEST_CVARS='vid_maxfps 0;cl_capfps false');os.environ.pop('V111_STILLS_ONLY',None)
 s=Session('review-'+str(time.time_ns()),20,audio=True,extra=p)
 try:
