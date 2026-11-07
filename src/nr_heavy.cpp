@@ -42,7 +42,7 @@ namespace {
 }
 namespace NRHeavy {
  bool Requested(){auto c=FindCVar("nr_music_mode",nullptr);return fed.load()&&c&&c->GetGenericRep(CVAR_Int).Int==2;}
- void Pause(bool on){paused=on;if(stream)stream->SetPaused(on);}
+ void Pause(bool on){if(paused==on)return;paused=on;if(stream)stream->SetPaused(on);}
  void Shutdown(){failed=false;observed.store(nullptr);if(stream){S_StopCustomStream(stream);stream=nullptr;Stats();}dsp.reset();}
  void Update(){
   if(!Requested()||!MusicEnabled()){if(stream||failed)Shutdown();return;}
