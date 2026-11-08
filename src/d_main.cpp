@@ -1104,10 +1104,18 @@ static void End2DAndUpdate()
 // complete replacement. Only the first startup ramp reveals the existing
 // window; loading never changes its mode or stacking.
 static bool LoadingCardVisible = false;
+static bool LoadingCardRendererReady = false;
 
 void D_ShowLoadingCard(const char *phase, bool revealWindow)
 {
-	if (!screen || !SmallFont || batchrun) return;
+	if (batchrun) return;
+	// The 2D flush uses renderer shaders too. A framebuffer object alone is
+	// insufficient: GL's shader manager returns null until every pass compiles.
+	if (!LoadingCardRendererReady || !screen || !twod || !SmallFont)
+	{
+		Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_DEFER phase=%s reason=renderer-not-ready\n", phase);
+		return;
+	}
 	// Reuse the exact approved cover PNG already shipped beside the launcher.
 	// The texture manager owns its lifetime, including engine restarts.
 	auto id = TexMan.CheckForTexture("NRLOADCARD", ETextureType::Override);
@@ -1133,9 +1141,18 @@ void D_ShowLoadingCard(const char *phase, bool revealWindow)
 		TexMan.GetGameTextureByName(gameinfo.TitlePage.GetChars());
 	if (!art) return;
 	Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_BEGIN phase=%s\n", phase);
+	// Initialize viewport/render buffers before any capture. On startup there
+	// is no previous frame; seed a defined black frame while still hidden.
+	screen->BeginFrame();
+	if (revealWindow)
+	{
+		twod->Begin(screen->GetWidth(), screen->GetHeight());
+		ClearRect(twod, 0, 0, screen->GetWidth(), screen->GetHeight(), 0, 0);
+		End2DAndUpdate();
+		screen->BeginFrame();
+	}
 	auto previous = screen->WipeStartScreen();
 	if (!previous) return; // Dummy framebuffer / unsupported capture backend.
-	screen->BeginFrame();
 	twod->Begin(screen->GetWidth(), screen->GetHeight());
 	ClearRect(twod, 0, 0, screen->GetWidth(), screen->GetHeight(), 0, 0);
 	DrawTexture(twod, art, 0, 0, DTA_Fullscreen, true,
@@ -4001,6 +4018,7 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 	// swapping between multiple GL contexts)
 	if (!(restart || norun))
 	{
+		LoadingCardRendererReady = false;
 		V_Init2();
 		D_ShowLoadingCard("Initializing renderer", true);
 	}
@@ -4070,6 +4088,8 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 		// Initialize the size of the 2D drawer so that an attempt to access it outside the draw code won't crash.
 		twod->Begin(screen->GetWidth(), screen->GetHeight());
 		twod->End();
+		LoadingCardRendererReady = true;
+		D_ShowLoadingCard("Preparing first frame", true);
 		UpdateJoystickMenu(NULL);
 		UpdateVRModes();
 		Local_Job_Init();
