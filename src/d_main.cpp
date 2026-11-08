@@ -53,6 +53,7 @@
 #include "d_dehacked.h"
 #include "d_event.h"
 #include "d_main.h"
+#include "m_png.h"
 #include "d_net.h"
 #include "d_netinf.h"
 #include "decallib.h"
@@ -1106,8 +1107,31 @@ static bool LoadingCardVisible = false;
 void D_ShowLoadingCard(const char *phase)
 {
 	if (!screen || !SmallFont || batchrun) return;
-	auto art = TexMan.GetGameTextureByName(gameinfo.TitlePage.GetChars());
+	// Reuse the exact approved cover PNG already shipped beside the launcher.
+	// The texture manager owns its lifetime, including engine restarts.
+	auto id = TexMan.CheckForTexture("NRLOADCARD", ETextureType::Override);
+	if (!id.isValid())
+	{
+		FileReader input;
+		if (input.OpenFile("startup/title.png"))
+		{
+			auto png = M_VerifyPNG(input);
+			if (png)
+			{
+				auto texture = PNGTexture_CreateFromFile(png, "startup/title.png");
+				delete png;
+				if (texture)
+				{
+					texture->SetName("NRLOADCARD");
+					id = TexMan.AddGameTexture(texture);
+				}
+			}
+		}
+	}
+	auto art = id.isValid() ? TexMan.GetGameTexture(id) :
+		TexMan.GetGameTextureByName(gameinfo.TitlePage.GetChars());
 	if (!art) return;
+	Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_BEGIN phase=%s\n", phase);
 	auto previous = screen->WipeStartScreen();
 	if (!previous) return; // Dummy framebuffer / unsupported capture backend.
 	screen->BeginFrame();
@@ -1120,6 +1144,7 @@ void D_ShowLoadingCard(const char *phase)
 		DTA_320x200, true, TAG_DONE);
 	PerformWipe(previous, screen->WipeEndScreen(), wipe_LoadingFade, false, nullptr);
 	LoadingCardVisible = true;
+	Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_READY phase=%s\n", phase);
 }
 
 
@@ -1559,8 +1584,10 @@ void D_Display ()
 	{
 		if (LoadingCardVisible)
 		{
+			Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_RELEASE_BEGIN\n");
 			DrawOverlays();
 			PerformWipe(wipestart, screen->WipeEndScreen(), wipe_type, false, nullptr);
+			Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_RELEASE_END\n");
 		}
 		else
 		{

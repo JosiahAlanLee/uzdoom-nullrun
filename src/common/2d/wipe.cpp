@@ -22,6 +22,9 @@
 **
 */
 
+#include <chrono>
+#include <thread>
+
 #include "v_video.h"
 #include "m_random.h"
 #include "wipe.h"
@@ -186,8 +189,8 @@ public:
 	bool Run(int) override
 	{
 		DrawTexture(twod, startScreen, 0, 0, DTA_FlipY, screen->RenderTextureIsFlipped(), DTA_Masked, false, TAG_DONE);
-		DrawTexture(twod, endScreen, 0, 0, DTA_FlipY, screen->RenderTextureIsFlipped(), DTA_Masked, false, DTA_Alpha, ++Frame / 256., TAG_DONE);
-		return Frame >= 256;
+		DrawTexture(twod, endScreen, 0, 0, DTA_FlipY, screen->RenderTextureIsFlipped(), DTA_Masked, false, DTA_Alpha, ++Frame / 16., TAG_DONE);
+		return Frame >= 16;
 	}
 	bool RunInterpolated(double) override { return Run(1); }
 	bool Interpolatable() override { return true; }
@@ -545,7 +548,20 @@ void PerformWipe(FTexture* startimg, FTexture* endimg, int wipe_type, bool stops
 
 	do
 	{
-		if (wiper->Interpolatable() && !cl_capfps)
+		// Pace loading fades at 60 Hz even when the renderer is uncapped.
+		// Never skip alpha steps when a frame takes longer than expected.
+		if (wipe_type == wipe_LoadingFade)
+		{
+			while (I_msTime() - wipestart < 16)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			wipestart = I_msTime();
+			twod->Begin(screen->GetWidth(), screen->GetHeight());
+			done = wiper->Run(1);
+			twod->End();
+			screen->Update();
+			twod->OnFrameDone();
+		}
+		else if (wiper->Interpolatable() && !cl_capfps)
 		{
 			nowtime = I_msTime();
 			diff_frac = (nowtime - wipestart) * 40. / 1000.;	// Using 35 here feels too slow.
