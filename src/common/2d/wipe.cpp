@@ -31,6 +31,7 @@
 
 #include "bitmap.h"
 #include "hw_material.h"
+#include "hw_renderstate.h"
 #include "v_draw.h"
 #include "s_soundinternal.h"
 #include "i_time.h"
@@ -596,6 +597,9 @@ void PerformWipe(FTexture* startimg, FTexture* endimg, int wipe_type, bool stops
 			twod->OnFrameDone();
 		}
 	} while (!done);
+	// Color-only draws can still inspect material state in fork shaders.
+	// Drop references before the wipe destroys its temporary textures.
+	if (auto state = screen->RenderState()) state->ClearMaterial();
 	delete wiper;
 	I_FreezeTime(false);
 	GSnd->SetSfxPaused(false, 1);
