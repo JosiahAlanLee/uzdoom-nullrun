@@ -470,6 +470,11 @@ bool SystemBaseFrameBuffer::IsFullscreen ()
 	return (SDL_GetWindowFlags(Priv::window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
 }
 
+void SystemBaseFrameBuffer::ShowLoadingScreen()
+{
+	SDL_ShowWindow(Priv::window);
+}
+
 void SystemBaseFrameBuffer::ToggleFullscreen(bool yes)
 {
 	SDL_ShowWindow(Priv::window);

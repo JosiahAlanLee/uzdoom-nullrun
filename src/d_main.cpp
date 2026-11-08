@@ -1101,10 +1101,11 @@ static void End2DAndUpdate()
 
 
 // Keep the card in the renderer's framebuffer until D_Display has drawn a
-// complete replacement. Do not invoke window, focus or fullscreen APIs here.
+// complete replacement. Only the first startup ramp reveals the existing
+// window; loading never changes its mode or stacking.
 static bool LoadingCardVisible = false;
 
-void D_ShowLoadingCard(const char *phase)
+void D_ShowLoadingCard(const char *phase, bool revealWindow)
 {
 	if (!screen || !SmallFont || batchrun) return;
 	// Reuse the exact approved cover PNG already shipped beside the launcher.
@@ -1142,7 +1143,7 @@ void D_ShowLoadingCard(const char *phase)
 	DrawText(twod, SmallFont, CR_WHITE,
 		(320 - SmallFont->StringWidth(phase)) / 2, 184, phase,
 		DTA_320x200, true, TAG_DONE);
-	PerformWipe(previous, screen->WipeEndScreen(), wipe_LoadingFade, false, nullptr);
+	PerformWipe(previous, screen->WipeEndScreen(), wipe_LoadingFade, false, nullptr, revealWindow);
 	LoadingCardVisible = true;
 	Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_READY phase=%s\n", phase);
 }
@@ -4001,7 +4002,7 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 	if (!(restart || norun))
 	{
 		V_Init2();
-		D_ShowLoadingCard("Initializing renderer");
+		D_ShowLoadingCard("Initializing renderer", true);
 	}
 
 	if (!(batchrun || norun)) Printf ("V_Init: allocate screen.\n");

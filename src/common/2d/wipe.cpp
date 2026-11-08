@@ -526,7 +526,7 @@ bool Wiper_Burn::Run(int ticks)
 }
 
 
-void PerformWipe(FTexture* startimg, FTexture* endimg, int wipe_type, bool stopsound, std::function<void()> overlaydrawer)
+void PerformWipe(FTexture* startimg, FTexture* endimg, int wipe_type, bool stopsound, std::function<void()> overlaydrawer, bool revealLoadingWindow)
 {
 	// wipe update
 	uint64_t wipestart, nowtime, diff;
@@ -559,6 +559,12 @@ void PerformWipe(FTexture* startimg, FTexture* endimg, int wipe_type, bool stops
 			done = wiper->Run(1);
 			twod->End();
 			screen->Update();
+			if (revealLoadingWindow)
+			{
+				// Reveal only after the first low-alpha frame is ready.
+				screen->ShowLoadingScreen();
+				revealLoadingWindow = false;
+			}
 			twod->OnFrameDone();
 		}
 		else if (wiper->Interpolatable() && !cl_capfps)
