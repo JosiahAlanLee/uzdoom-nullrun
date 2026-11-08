@@ -1348,6 +1348,7 @@ extern gamestate_t 	wipegamestate;
 
 void G_DoLoadLevel(const FString &nextmapname, int position, bool autosave, bool newGame)
 {
+	D_ShowLoadingCard("Loading level");
 	gamestate_t oldgs = gamestate;
 
 	// Here the new level needs to be allocated.

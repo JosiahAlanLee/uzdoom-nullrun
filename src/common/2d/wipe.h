@@ -36,6 +36,7 @@ enum
 	wipe_Melt,			// weird screen melt
 	wipe_Burn,			// fade in shape of fire
 	wipe_Fade,			// crossfade from old to new
+	wipe_LoadingFade,		// bounded per-present loading transition
 	wipe_NUMWIPES
 };
 

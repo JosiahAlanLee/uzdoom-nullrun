@@ -177,6 +177,22 @@ private:
 	float Clock = 0;
 };
 
+// Fixed alpha increments: delayed frames never skip transition steps. This
+// limits blend-space changes; display luminance still requires capture tests.
+class Wiper_LoadingFade : public Wiper
+{
+	int Frame = 0;
+public:
+	bool Run(int) override
+	{
+		DrawTexture(twod, startScreen, 0, 0, DTA_FlipY, screen->RenderTextureIsFlipped(), DTA_Masked, false, TAG_DONE);
+		DrawTexture(twod, endScreen, 0, 0, DTA_FlipY, screen->RenderTextureIsFlipped(), DTA_Masked, false, DTA_Alpha, ++Frame / 256., TAG_DONE);
+		return Frame >= 256;
+	}
+	bool RunInterpolated(double) override { return Run(1); }
+	bool Interpolatable() override { return true; }
+};
+
 class Wiper_Melt : public Wiper
 {
 public:
@@ -216,6 +232,9 @@ Wiper *Wiper::Create(int type)
 {
 	switch(type)
 	{
+		case wipe_LoadingFade:
+			return new Wiper_LoadingFade;
+
 		case wipe_Burn:
 			return new Wiper_Burn;
 
