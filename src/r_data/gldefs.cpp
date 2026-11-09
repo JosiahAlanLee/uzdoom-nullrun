@@ -1919,8 +1919,6 @@ class GLDefsParser
                     if (desc.plate[0] < 2 || desc.plate[0] > 7 || desc.plate[1] < 2 || desc.plate[1] > 7 || int(desc.plate[0]) != desc.plate[0] || int(desc.plate[1]) != desc.plate[1])
                         sc.ScriptError("Plate modes must be integers 2..7");
                     for (int i=2;i<5;++i) if (!(desc.plate[i]>=0 && desc.plate[i]<=1)) sc.ScriptError("Plate tint must be finite 0..1");
-                    // Keep differently parameterized materials in separate shader entries.
-                    desc.defines.AppendFormat("#define NR_PLATE_KEY_M %.0f\n#define NR_PLATE_KEY_N %.0f\n#define NR_PLATE_KEY_R %g\n#define NR_PLATE_KEY_G %g\n#define NR_PLATE_KEY_B %g\n",desc.plate[0],desc.plate[1],desc.plate[2],desc.plate[3],desc.plate[4]);
                 }
                 else if (sc.Compare("nomipmap"))
 				{
@@ -2011,6 +2009,7 @@ class GLDefsParser
 					return;
 				}
 				tex->SetShaderSpeed(speed);
+				tex->SetNrPlate(desc.plate);
 				for (unsigned i = 0; i < usershaders.Size(); i++)
 				{
 					if (!usershaders[i].shader.CompareNoCase(desc.shader) &&

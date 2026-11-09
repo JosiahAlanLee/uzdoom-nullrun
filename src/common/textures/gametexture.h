@@ -135,6 +135,7 @@ class FGameTexture
 	float SpecularLevel = 0.1f;
 	float shaderspeed = 1.f;
 	int shaderindex = 0;
+	float nrPlate[5] = { 0.f, 0.f, 0.f, 0.f, 0.f };
 
 	int flags = 0;
 	uint8_t warped = 0;
@@ -239,6 +240,8 @@ public:
 	float GetShaderSpeed() const { return shaderspeed; }
 	void SetShaderSpeed(float speed) { shaderspeed = speed; }
 	void SetShaderIndex(int index) { shaderindex = index; }
+	const float *GetNrPlate() const { return nrPlate; }
+	void SetNrPlate(const float p[5]) { for (int i = 0; i < 5; ++i) nrPlate[i] = p[i]; }
 	void SetShaderLayers(MaterialLayers& lay)
 	{
 		// Only update layers that have something defind.
