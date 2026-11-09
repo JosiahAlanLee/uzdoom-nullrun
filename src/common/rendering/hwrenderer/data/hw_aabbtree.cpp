@@ -160,33 +160,22 @@ double LevelAABBTree::RayTest(const DVector3 &ray_start, const DVector3 &ray_end
 
 bool LevelAABBTree::OverlapRayAABB(const DVector2 &ray_start2d, const DVector2 &ray_end2d, const AABBTreeNode &node)
 {
-	// To do: simplify test to use a 2D test
-	DVector3 ray_start = DVector3(ray_start2d, 0.0);
-	DVector3 ray_end = DVector3(ray_end2d, 0.0);
-	DVector3 aabb_min = DVector3(node.aabb_left, node.aabb_top, -1.0);
-	DVector3 aabb_max = DVector3(node.aabb_right, node.aabb_bottom, 1.0);
+	DVector2 c = (ray_start2d + ray_end2d) * 0.5;
+	DVector2 w = ray_end2d - c;
+	DVector2 h((node.aabb_right - node.aabb_left) * 0.5, (node.aabb_bottom - node.aabb_top) * 0.5);
 
-	// Standard 3D ray/AABB overlapping test.
-	// The details for the math here can be found in Real-Time Rendering, 3rd Edition.
-	// We could use a 2D test here instead, which would probably simplify the math.
+	c.X -= (node.aabb_right + node.aabb_left) * 0.5;
+	c.Y -= (node.aabb_bottom + node.aabb_top) * 0.5;
 
-	DVector3 c = (ray_start + ray_end) * 0.5f;
-	DVector3 w = ray_end - c;
-	DVector3 h = (aabb_max - aabb_min) * 0.5f; // aabb.extents();
+	DVector2 v(fabs(w.X), fabs(w.Y));
 
-	c -= (aabb_max + aabb_min) * 0.5f; // aabb.center();
+	if (fabs(c.X) > v.X + h.X || fabs(c.Y) > v.Y + h.Y)
+		return false;
 
-	DVector3 v = DVector3(fabs(w.X), fabs(w.Y), fabs(w.Z));
+	if (fabs(c.X * w.Y - c.Y * w.X) > h.X * v.Y + h.Y * v.X)
+		return false;
 
-	if (fabs(c.X) > v.X + h.X || fabs(c.Y) > v.Y + h.Y || fabs(c.Z) > v.Z + h.Z)
-		return false; // disjoint;
-
-	if (fabs(c.Y * w.Z - c.Z * w.Y) > h.Y * v.Z + h.Z * v.Y ||
-		fabs(c.X * w.Z - c.Z * w.X) > h.X * v.Z + h.Z * v.X ||
-		fabs(c.X * w.Y - c.Y * w.X) > h.X * v.Y + h.Y * v.X)
-		return false; // disjoint;
-
-	return true; // overlap;
+	return true;
 }
 
 double LevelAABBTree::IntersectRayLine(const DVector2 &ray_start, const DVector2 &ray_end, int line_index, const DVector2 &raydelta, double rayd, double raydist2)
