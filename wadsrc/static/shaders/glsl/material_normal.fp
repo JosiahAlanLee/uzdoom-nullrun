@@ -18,15 +18,18 @@
 vec3 lightContribution(int i, vec3 normal)
 {
 	vec4 lightpos = lights[i];
+	vec3 d = lightpos.xyz - pixelpos.xyz;
+	float dist2 = dot(d, d);
+	if (dist2 >= lightpos.w * lightpos.w)
+		return vec3(0.0); // Early out lights touching surface but not this fragment
+
 	vec4 lightcolor = lights[i+1];
 	vec4 lightspot1 = lights[i+2];
 	vec4 lightspot2 = lights[i+3];
 
-	float lightdistance = distance(lightpos.xyz, pixelpos.xyz);
-	if (lightpos.w < lightdistance)
-		return vec3(0.0); // Early out lights touching surface but not this fragment
-
-	vec3 lightdir = normalize(lightpos.xyz - pixelpos.xyz);
+	float invDist = inversesqrt(max(dist2, 1e-12));
+	float lightdistance = dist2 * invDist;
+	vec3 lightdir = d * invDist;
 	float dotprod = dot(normal, lightdir);
 	if ((uModelFeatures & 2) == 0 && dotprod < -0.0001) return vec3(0.0);	// light hits from the backside. This can happen with full sector light lists and must be rejected for all cases. Note that this can cause precision issues.
 
