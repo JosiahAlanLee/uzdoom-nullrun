@@ -278,9 +278,19 @@ void VulkanRenderDevice::SetVSync(bool vsync)
 	mVSync = vsync;
 }
 
+EXTERN_CVAR(Int, gl_ssao)
+
 void VulkanRenderDevice::PrecacheMaterial(FMaterial *mat, int translation)
 {
 	if (mat->Source()->GetUseType() == ETextureType::SWCanvas) return;
+
+	if (mShaderManager)
+	{
+		EPassType pass = gl_ssao ? GBUFFER_PASS : NORMAL_PASS;
+		mShaderManager->Get(mat->GetShaderIndex(), true, pass);
+		if (hw_postprocess.water.Enabled() && pass != NORMAL_PASS)
+			mShaderManager->Get(mat->GetShaderIndex(), true, NORMAL_PASS);
+	}
 
 	MaterialLayerInfo* layer;
 
@@ -333,6 +343,13 @@ void VulkanRenderDevice::StartPrecaching()
 {
 	// Destroy the texture descriptors to avoid problems with potentially stale textures.
 	mDescriptorSetManager->ResetHWTextureSets();
+	if (mShaderManager)
+	{
+		EPassType pass = gl_ssao ? GBUFFER_PASS : NORMAL_PASS;
+		mShaderManager->Get(SHADER_Default, true, pass);
+		mShaderManager->Get(SHADER_Default, false, pass);
+		mShaderManager->Get(SHADER_NoTexture, true, pass);
+	}
 }
 
 void VulkanRenderDevice::BlurScene(float amount)
