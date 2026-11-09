@@ -244,6 +244,7 @@ void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVec
 		{
 			auto section = subsector->section;
 			if (section->validcount == dl_validcount) return;	// already done from a previous subsector.
+			section->validcount = dl_validcount;
 
 			if (self->Level->lightlists.flat_dlist.SSize() > subsector->section->Index())
 			{
