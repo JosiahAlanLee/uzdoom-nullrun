@@ -283,6 +283,8 @@ class FShader
 	int currentfixedcolormap = 0;
 	bool currentTextureMatrixState = true;// by setting the matrix state to 'true' it is guaranteed to be set the first time the render state gets applied.
 	bool currentModelMatrixState = true;
+	bool hasCachedModelMatrix = false;
+	float lastModelMatrix[16] = {};
 
 public:
 	FShader(const char *name, bool modelShadows = false)
