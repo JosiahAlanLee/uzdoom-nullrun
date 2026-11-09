@@ -54,6 +54,7 @@
 #include "d_dehacked.h"
 #include "d_event.h"
 #include "d_main.h"
+#include "m_png.h"
 #include "d_net.h"
 #include "d_netinf.h"
 #include "decallib.h"
@@ -1100,6 +1101,72 @@ static void End2DAndUpdate()
 }
 
 
+// Keep the card in the renderer's framebuffer until D_Display has drawn a
+// complete replacement. Only the first startup ramp reveals the existing
+// window; loading never changes its mode or stacking.
+static bool LoadingCardVisible = false;
+static bool LoadingCardRendererReady = false;
+
+void D_ShowLoadingCard(const char *phase, bool revealWindow)
+{
+	if (batchrun) return;
+	// The 2D flush uses renderer shaders too. A framebuffer object alone is
+	// insufficient: GL's shader manager returns null until every pass compiles.
+	if (!LoadingCardRendererReady || !screen || !twod || !SmallFont)
+	{
+		Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_DEFER phase=%s reason=renderer-not-ready\n", phase);
+		return;
+	}
+	// Reuse the exact approved cover PNG already shipped beside the launcher.
+	// The texture manager owns its lifetime, including engine restarts.
+	auto id = TexMan.CheckForTexture("NRLOADCARD", ETextureType::Override);
+	if (!id.isValid())
+	{
+		FileReader input;
+		if (input.OpenFile("startup/title.png"))
+		{
+			auto png = M_VerifyPNG(input);
+			if (png)
+			{
+				auto texture = PNGTexture_CreateFromFile(png, "startup/title.png");
+				delete png;
+				if (texture)
+				{
+					texture->SetName("NRLOADCARD");
+					id = TexMan.AddGameTexture(texture);
+				}
+			}
+		}
+	}
+	auto art = id.isValid() ? TexMan.GetGameTexture(id) :
+		TexMan.GetGameTextureByName(gameinfo.TitlePage.GetChars());
+	if (!art) return;
+	Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_BEGIN phase=%s\n", phase);
+	// Initialize viewport/render buffers before any capture. On startup there
+	// is no previous frame; seed a defined black frame while still hidden.
+	screen->BeginFrame();
+	if (revealWindow)
+	{
+		twod->Begin(screen->GetWidth(), screen->GetHeight());
+		ClearRect(twod, 0, 0, screen->GetWidth(), screen->GetHeight(), 0, 0);
+		End2DAndUpdate();
+		screen->BeginFrame();
+	}
+	auto previous = screen->WipeStartScreen();
+	if (!previous) return; // Dummy framebuffer / unsupported capture backend.
+	twod->Begin(screen->GetWidth(), screen->GetHeight());
+	ClearRect(twod, 0, 0, screen->GetWidth(), screen->GetHeight(), 0, 0);
+	DrawTexture(twod, art, 0, 0, DTA_Fullscreen, true,
+		DTA_Masked, false, DTA_BilinearFilter, true, TAG_DONE);
+	DrawText(twod, SmallFont, CR_WHITE,
+		(320 - SmallFont->StringWidth(phase)) / 2, 184, phase,
+		DTA_320x200, true, TAG_DONE);
+	PerformWipe(previous, screen->WipeEndScreen(), wipe_LoadingFade, false, nullptr, revealWindow);
+	LoadingCardVisible = true;
+	Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_READY phase=%s\n", phase);
+}
+
+
 class GraphBuffer
 {
 	TArray<float> buffer;
@@ -1241,7 +1308,7 @@ STAT_OFF(rendergraph_center)
 void D_Display ()
 {
 	FTexture *wipestart = nullptr;
-	int wipe_type;
+	int wipe_type = wipe_None;
 	sector_t *viewsec;
 
 	GC::CheckGC();
@@ -1255,6 +1322,10 @@ void D_Display ()
 	{
 		return;
 	}
+
+	// A level may exist before simulation can produce its first view.
+	if (LoadingCardVisible && (gamestate == GS_LEVEL || gamestate == GS_TITLELEVEL) && gametic == 0)
+		return;
 
 	cycle_t cycles;
 
@@ -1304,7 +1375,13 @@ void D_Display ()
 	}
 
 	// [RH] Allow temporarily disabling wipes
-	if (netgame || NoWipe || !CanWipe())
+	if (LoadingCardVisible)
+	{
+		wipestart = screen->WipeStartScreen();
+		wipe_type = wipe_LoadingFade;
+		wipegamestate = gamestate;
+	}
+	else if (netgame || NoWipe || !CanWipe())
 	{
 		if (NoWipe > 0) NoWipe--;
 		wipestart = nullptr;
@@ -1415,6 +1492,7 @@ void D_Display ()
 				D_PageDrawer();
 				C_DrawConsole ();
 				M_Drawer ();
+				if (LoadingCardVisible) break;
 				End2DAndUpdate ();
 				return;
 
@@ -1514,7 +1592,7 @@ void D_Display ()
 		}
 	}
 
-	if (!wipestart || NoWipe < 0 || wipe_type == wipe_None || hud_toggled)
+	if (!wipestart || (!LoadingCardVisible && (NoWipe < 0 || wipe_type == wipe_None || hud_toggled)))
 	{
 		if (wipestart != nullptr) wipestart->DecRef();
 		wipestart = nullptr;
@@ -1523,8 +1601,19 @@ void D_Display ()
 	}
 	else
 	{
-		PerformWipe(wipestart, screen->WipeEndScreen(), wipe_type, false, DrawOverlays);
+		if (LoadingCardVisible)
+		{
+			Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_RELEASE_BEGIN\n");
+			DrawOverlays();
+			PerformWipe(wipestart, screen->WipeEndScreen(), wipe_type, false, nullptr);
+			Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_RELEASE_END\n");
+		}
+		else
+		{
+			PerformWipe(wipestart, screen->WipeEndScreen(), wipe_type, false, DrawOverlays);
+		}
 	}
+	LoadingCardVisible = false;
 	cycles.Unclock();
 	FrameCycles = cycles;
 }
@@ -3662,10 +3751,8 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 	S_Init();
 
 	int max_progress = TexMan.GuesstimateNumTextures();
-	int per_shader_progress = 0;//screen->GetShaderCount()? (max_progress / 10 / screen->GetShaderCount()) : 0;
 
 	bool norun = Args->CheckParm(FArg_norun);
-	bool nostartscreen = batchrun || restart || Args->CheckParm(FArg_join) || Args->CheckParm(FArg_host) || norun;
 
 	if (GameStartupInfo.Type == FStartupInfo::DefaultStartup)
 	{
@@ -3933,7 +4020,11 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 	// replacement widget framework, or clean up the code to handle
 	// swapping between multiple GL contexts)
 	if (!(restart || norun))
+	{
+		LoadingCardRendererReady = false;
 		V_Init2();
+		D_ShowLoadingCard("Initializing renderer", true);
+	}
 
 	if (!(batchrun || norun)) Printf ("V_Init: allocate screen.\n");
 	if (!(restart || norun))
@@ -3946,7 +4037,8 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 		screen->UpdatePalette();
 	}
 
-	StartScreen = nostartscreen? nullptr : GetGameStartScreen(per_shader_progress > 0 ? max_progress * 10 / 9 : max_progress + 3);
+	// The framebuffer card replaces the old game-specific startup animation.
+	StartScreen = nullptr;
 	setmodeneeded = true;
 	if (StartScreen != nullptr) StartScreen->Render();
 
@@ -3990,6 +4082,7 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 			StartScreen = NULL;
 		}
 
+		D_ShowLoadingCard("Compiling shaders");
 		while(!screen->CompileNextShader())
 		{
 			// here we can do some visual updates later
@@ -3998,6 +4091,8 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 		// Initialize the size of the 2D drawer so that an attempt to access it outside the draw code won't crash.
 		twod->Begin(screen->GetWidth(), screen->GetHeight());
 		twod->End();
+		LoadingCardRendererReady = true;
+		D_ShowLoadingCard("Preparing first frame", true);
 		UpdateJoystickMenu(NULL);
 		UpdateVRModes();
 		Local_Job_Init();
