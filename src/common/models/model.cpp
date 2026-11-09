@@ -158,6 +158,15 @@ unsigned FindModel(const char * path, const char * modelfile, bool silent)
 		return -1;
 	}
 
+	if ((size_t)fullname.LastIndexOf(".iqm") == fullname.Len() - 4)
+	{
+		auto iqm = new IQMModel;
+		iqm->DeferLoad(path, lump);
+		iqm->mFileName = fullname;
+		iqm->mFilePath = {path, modelfile};
+		return Models.Push(iqm);
+	}
+
 	auto lumpd = fileSystem.ReadFile(lump);
 	const char * buffer = lumpd.string();
 

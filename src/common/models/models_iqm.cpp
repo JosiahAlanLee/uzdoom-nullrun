@@ -50,9 +50,27 @@ IQMModel::~IQMModel()
 {
 }
 
+void IQMModel::DeferLoad(const char* path, int lumpnum)
+{
+	mModelPath = path ? path : "";
+	mLumpNum = lumpnum;
+	mHeaderLoaded = false;
+	mGeometryLoaded = false;
+}
+
+void IQMModel::EnsureLoaded()
+{
+	if (mHeaderLoaded || mLumpNum < 0) return;
+	mHeaderLoaded = true;
+	auto lump = fileSystem.ReadFile(mLumpNum);
+	Load(mModelPath.GetChars(), mLumpNum, lump.string(), (int)lump.size());
+}
+
 bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int length)
 {
+	mModelPath = path ? path : "";
 	mLumpNum = lumpnum;
+	mHeaderLoaded = true;
 
 	try
 	{
@@ -104,7 +122,6 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 
 		Meshes.Resize(num_meshes);
 		Triangles.Resize(num_triangles);
-		Adjacency.Resize(num_triangles);
 		Joints.Resize(num_joints);
 		Poses.Resize(num_poses);
 		Anims.Resize(num_anims);
@@ -130,14 +147,6 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 			triangle.Vertex[0] = reader.ReadUInt32();
 			triangle.Vertex[1] = reader.ReadUInt32();
 			triangle.Vertex[2] = reader.ReadUInt32();
-		}
-
-		reader.SeekTo(ofs_adjacency);
-		for (IQMAdjacency& adj : Adjacency)
-		{
-			adj.Triangle[0] = reader.ReadUInt32();
-			adj.Triangle[1] = reader.ReadUInt32();
-			adj.Triangle[2] = reader.ReadUInt32();
 		}
 
 		reader.SeekTo(ofs_joints);
@@ -304,7 +313,8 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 		}
 
 		InitRigidArmProfile();
-	return true;
+		LoadGeometryFromReader(reader);
+		return true;
 	}
 	catch (IQMReadErrorException)
 	{
@@ -312,38 +322,45 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 	}
 }
 
+void IQMModel::LoadGeometryFromReader(IQMFileReader& reader)
+{
+	if (mGeometryLoaded) return;
+	Vertices.Resize(NumVertices);
+	for (IQMVertexArray& vertexArray : VertexArrays)
+	{
+		reader.SeekTo(vertexArray.Offset);
+		if (vertexArray.Type == IQM_POSITION)
+		{
+			LoadPosition(reader, vertexArray);
+		}
+		else if (vertexArray.Type == IQM_TEXCOORD)
+		{
+			LoadTexcoord(reader, vertexArray);
+		}
+		else if (vertexArray.Type == IQM_NORMAL)
+		{
+			LoadNormal(reader, vertexArray);
+		}
+		else if (vertexArray.Type == IQM_BLENDINDEXES)
+		{
+			LoadBlendIndexes(reader, vertexArray);
+		}
+		else if (vertexArray.Type == IQM_BLENDWEIGHTS)
+		{
+			LoadBlendWeights(reader, vertexArray);
+		}
+	}
+	mGeometryLoaded = true;
+}
+
 void IQMModel::LoadGeometry()
 {
+	if (mGeometryLoaded) return;
 	try
 	{
 		auto lumpdata = fileSystem.ReadFile(mLumpNum);
 		IQMFileReader reader(lumpdata.data(), (int)lumpdata.size());
-
-		Vertices.Resize(NumVertices);
-		for (IQMVertexArray& vertexArray : VertexArrays)
-		{
-			reader.SeekTo(vertexArray.Offset);
-			if (vertexArray.Type == IQM_POSITION)
-			{
-				LoadPosition(reader, vertexArray);
-			}
-			else if (vertexArray.Type == IQM_TEXCOORD)
-			{
-				LoadTexcoord(reader, vertexArray);
-			}
-			else if (vertexArray.Type == IQM_NORMAL)
-			{
-				LoadNormal(reader, vertexArray);
-			}
-			else if (vertexArray.Type == IQM_BLENDINDEXES)
-			{
-				LoadBlendIndexes(reader, vertexArray);
-			}
-			else if (vertexArray.Type == IQM_BLENDWEIGHTS)
-			{
-				LoadBlendWeights(reader, vertexArray);
-			}
-		}
+		LoadGeometryFromReader(reader);
 	}
 	catch (IQMReadErrorException)
 	{
@@ -470,10 +487,12 @@ void IQMModel::LoadBlendWeights(IQMFileReader& reader, const IQMVertexArray& ver
 void IQMModel::UnloadGeometry()
 {
 	Vertices.Reset();
+	mGeometryLoaded = false;
 }
 
 int IQMModel::FindFrame(const char* name, bool nodefault)
 {
+	EnsureLoaded();
 	// [MK] allow looking up frames by animation name plus offset (using a colon as separator)
 	const char* colon = strrchr(name,':');
 	size_t nlen = (colon==nullptr)?strlen(name):(colon-name);
@@ -493,6 +512,7 @@ int IQMModel::FindFrame(const char* name, bool nodefault)
 
 int IQMModel::FindFirstFrame(FName name)
 {
+	EnsureLoaded();
 	int * nam = NamedAnimations.CheckKey(name);
 	if(nam) return Anims[*nam].FirstFrame;
 	return FErr_NotFound;
@@ -500,6 +520,7 @@ int IQMModel::FindFirstFrame(FName name)
 
 int IQMModel::FindLastFrame(FName name)
 {
+	EnsureLoaded();
 	int * nam = NamedAnimations.CheckKey(name);
 	if(nam) return Anims[*nam].FirstFrame + Anims[*nam].NumFrames;
 	return FErr_NotFound;
@@ -507,6 +528,7 @@ int IQMModel::FindLastFrame(FName name)
 
 double IQMModel::FindFramerate(FName name)
 {
+	EnsureLoaded();
 	int * nam = NamedAnimations.CheckKey(name);
 	if(nam) return Anims[*nam].Framerate;
 	return FErr_NotFound;
@@ -514,6 +536,7 @@ double IQMModel::FindFramerate(FName name)
 
 void IQMModel::RenderFrame(FModelRenderer* renderer, FGameTexture* skin, int frame1, int frame2, double inter, FTranslationID translation, const FTextureID* surfaceskinids, int boneStartPosition)
 {
+	EnsureLoaded();
 
 	int effectiveBoneStart = boneStartPosition;
 	if (effectiveBoneStart < 0 && boneData.Size() > 0 && !mCachedBonesAreIdentity)
@@ -567,6 +590,7 @@ void IQMModel::RenderFrame(FModelRenderer* renderer, FGameTexture* skin, int fra
 
 void IQMModel::BuildVertexBuffer(FModelRenderer* renderer)
 {
+	EnsureLoaded();
 	if (!GetVertexBuffer(renderer->GetType()))
 	{
 		LoadGeometry();
@@ -588,6 +612,7 @@ void IQMModel::BuildVertexBuffer(FModelRenderer* renderer)
 
 void IQMModel::AddSkins(uint8_t* hitlist, const FTextureID* surfaceskinids)
 {
+	EnsureLoaded();
 	for (unsigned i = 0; i < Meshes.Size(); i++)
 	{
 		if (surfaceskinids && surfaceskinids[i].isValid())
@@ -597,6 +622,7 @@ void IQMModel::AddSkins(uint8_t* hitlist, const FTextureID* surfaceskinids)
 
 const TArray<TRS>* IQMModel::AttachAnimationData()
 {
+	EnsureLoaded();
 	return &TRSData;
 }
 
@@ -633,6 +659,7 @@ TRS InterpolateBone(const TRS &from, const TRS &to, float t, float invt)
 
 ModelAnimFrame IQMModel::PrecalculateFrame(const ModelAnimFrame &from, const ModelAnimFrameInterp &to, float inter, const TArray<TRS>* animationData)
 {
+	EnsureLoaded();
 	if(inter <= 0)
 	{
 		return CalculateFrameIQM(to.frame1, to.frame2, to.inter, 0, -1.f, 0, -1.f, nullptr, animationData);
@@ -655,6 +682,7 @@ ModelAnimFrame IQMModel::PrecalculateFrame(const ModelAnimFrame &from, const Mod
 
 const TArray<VSMatrix>* IQMModel::CalculateBones(const ModelAnimFrame &from, const ModelAnimFrameInterp &to, float inter, const TArray<TRS>* animationData, TArray<BoneOverride> *in, BoneInfo *out, double time)
 {
+	EnsureLoaded();
 	if(inter <= 0)
 	{
 		return CalculateBonesIQM(to.frame1, to.frame2, to.inter, 0, -1.f, 0, -1.f, nullptr, animationData, in, out, time);
@@ -946,6 +974,7 @@ const TArray<VSMatrix>* IQMModel::CalculateBonesIQM(int frame1, int frame2, floa
 
 const TArray<VSMatrix>* IQMModel::CalculateBonesOnlyOffsets(TArray<BoneOverride> *in, BoneInfo *out, double time)
 {
+	EnsureLoaded();
 	int numbones = Joints.SSize();
 
 	if(numbones <= 0) return nullptr;
