@@ -56,6 +56,8 @@ static const char *ShaderMagic = "ZDSC";
 
 static std::map<FString, std::unique_ptr<ProgramBinary>> ShaderCache; // Not a TMap because it doesn't support unique_ptr move semantics
 
+static bool ShaderCacheDirty = false;
+
 bool IsShaderCacheActive()
 {
 	static bool active = true;
@@ -63,8 +65,12 @@ bool IsShaderCacheActive()
 
 	if (firstcall)
 	{
-		const char *vendor = (const char *)glGetString(GL_VENDOR);
-		active = !(strstr(vendor, "Intel") == nullptr);
+		GLint numFormats = 0;
+		if (glGetProgramBinary != nullptr && glProgramBinary != nullptr)
+		{
+			glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &numFormats);
+		}
+		active = (numFormats > 0);
 		firstcall = false;
 	}
 	return active;
@@ -125,7 +131,7 @@ static void LoadShaders()
 			I_Error("Not a shader cache file");
 
 		uint32_t count = fr.ReadUInt32();
-		if (count > 512)
+		if (count > 4096)
 			I_Error("Too many shaders cached");
 
 		for (uint32_t i = 0; i < count; i++)
@@ -191,6 +197,15 @@ TArray<uint8_t> LoadCachedProgramBinary(const FString &vertex, const FString &fr
 	}
 }
 
+static void FlushShaderCache()
+{
+	if (ShaderCacheDirty)
+	{
+		SaveShaders();
+		ShaderCacheDirty = false;
+	}
+}
+
 void SaveCachedProgramBinary(const FString &vertex, const FString &fragment, const TArray<uint8_t> &binary, uint32_t binaryFormat)
 {
 	auto &entry = ShaderCache[CalcProgramBinaryChecksum(vertex, fragment)];
@@ -198,7 +213,7 @@ void SaveCachedProgramBinary(const FString &vertex, const FString &fragment, con
 	entry->format = binaryFormat;
 	entry->data = binary;
 
-	SaveShaders();
+	ShaderCacheDirty = true;
 }
 
 FString ProcessShaderError(const char * shaderError, TArray<FString> &filenames_for_error)
@@ -677,6 +692,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 		bool errored = false;
 
 		glCompileShader(hVertProg);
+		glCompileShader(hFragProg);
 
 		if (glGetShaderiv(hVertProg, GL_COMPILE_STATUS, &status); status == GL_FALSE)
 		{
@@ -694,8 +710,6 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 
 			errored = true;
 		}
-
-		glCompileShader(hFragProg);
 
 		if (glGetShaderiv(hFragProg, GL_COMPILE_STATUS, &status); status == GL_FALSE)
 		{
@@ -721,6 +735,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 
 		glAttachShader(hShader, hVertProg);
 		glAttachShader(hShader, hFragProg);
+		if (glProgramParameteri && IsShaderCacheActive())
+			glProgramParameteri(hShader, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
 
 		glLinkProgram(hShader);
 
@@ -743,10 +759,13 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 		{
 			int binaryLength = 0;
 			glGetProgramiv(hShader, GL_PROGRAM_BINARY_LENGTH, &binaryLength);
-			binary.Resize(binaryLength);
-			glGetProgramBinary(hShader, binary.Size(), &binaryLength, &binaryFormat, binary.Data());
-			binary.Resize(binaryLength);
-			SaveCachedProgramBinary(vp_comb, fp_comb, binary, binaryFormat);
+			if (binaryLength > 0)
+			{
+				binary.Resize(binaryLength);
+				glGetProgramBinary(hShader, binary.Size(), &binaryLength, &binaryFormat, binary.Data());
+				binary.Resize(binaryLength);
+				SaveCachedProgramBinary(vp_comb, fp_comb, binary, binaryFormat);
+			}
 		}
 	}
 	else
@@ -951,6 +970,7 @@ FShaderManager::~FShaderManager()
 	glUseProgram(0);
 	mActiveShader = NULL;
 
+	FlushShaderCache();
 	for (auto collection : mPassShaders)
 		delete collection;
 	for (auto collection : mModelPassShaders)
@@ -1091,6 +1111,7 @@ bool FShaderCollection::CompileNextShader()
 		mCompileIndex++;
 		if (mCompileIndex >= MAX_EFFECTS)
 		{
+			FlushShaderCache();
 			return true;
 		}
 	}
