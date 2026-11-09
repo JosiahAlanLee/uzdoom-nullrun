@@ -230,6 +230,8 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 	static_cast<GLDataBuffer *>(screen->mBones->GetBuffer())->BindBase();
 	glUniform1i(Uniform.ModelDQS, gl_model_dqs ? 1 : 0);
 	int calls = 0;
+	FModelVertexBuffer *lastBuffer = nullptr;
+	int lastFrame1 = -1, lastFrame2 = -1;
 	for (int l = 0; l < 5; ++l)
 	{
 		if (l == 4 && !gl_playerlamp_modelshadow) continue;
@@ -239,8 +241,7 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 		glUniform1f(Uniform.LightRadius, light[3]);
 		for (int face = 0; face < 6; ++face)
 		{
-			glViewport(face*FaceSize, l*FaceSize, FaceSize, FaceSize);
-			glUniform1i(Uniform.Face, face);
+			bool viewportSet = false;
 			for (auto &draw : Draws)
 			{
 				// Match the submitted mesh origin, including offset/bob/floorclip.
@@ -253,6 +254,34 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 				double core = std::min(4.0, double(draw.Actor->radius) * .25);
 				if ((p.X-light[0])*(p.X-light[0])+(p.Y-light[1])*(p.Y-light[1]) < core*core
 					&& light[2] >= p.Z && light[2] <= p.Z+draw.Actor->Height) continue;
+
+				// Conservative bounding sphere vs light radius + 90-deg cube face frustum cull
+				double halfH = std::max(16.0, double(draw.Actor->Height) * 0.5);
+				double radXY = std::max(double(draw.Actor->RenderRadius()), double(draw.Actor->radius));
+				double actorR = radXY * 1.5 + halfH + 32.0;
+				double dx = p.X - double(light[0]);
+				double dy = (p.Z + halfH) - double(light[2]);
+				double dz = p.Y - double(light[1]);
+				double maxDist = double(light[3]) + actorR;
+				if (dx*dx + dy*dy + dz*dz > maxDist * maxDist) continue;
+
+				double qx, qy, qz;
+				if (face == 0) { qx = -dz; qy = -dy; qz = dx; }
+				else if (face == 1) { qx = dz; qy = -dy; qz = -dx; }
+				else if (face == 2) { qx = dx; qy = dz; qz = dy; }
+				else if (face == 3) { qx = dx; qy = -dz; qz = -dy; }
+				else if (face == 4) { qx = dx; qy = -dy; qz = dz; }
+				else { qx = -dx; qy = -dy; qz = -dz; }
+				double rSqrt2 = actorR * 1.4142135623730951;
+				if (qz < -actorR || (std::abs(qx) - qz) > rSqrt2 || (std::abs(qy) - qz) > rSqrt2) continue;
+
+				if (!viewportSet)
+				{
+					glViewport(face*FaceSize, l*FaceSize, FaceSize, FaceSize);
+					glUniform1i(Uniform.Face, face);
+					viewportSet = true;
+				}
+
 				float matrix[16]; draw.Matrix.copy(matrix);
 				glUniformMatrix4fv(Uniform.ObjectToWorld, 1, GL_FALSE, matrix);
 				int boneBase = draw.BoneBase;
@@ -264,11 +293,18 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 				}
 				glUniform1i(Uniform.BoneBase, boneBase);
 				glUniform1f(Uniform.Interpolation, draw.Interpolation);
-				int offsets[2] = {draw.Frame1, draw.Frame2};
-				static_cast<GLVertexBuffer *>(draw.Buffer->vertexBuffer())->Bind(offsets);
+				if (draw.Buffer != lastBuffer || draw.Frame1 != lastFrame1 || draw.Frame2 != lastFrame2)
+				{
+					int offsets[2] = {draw.Frame1, draw.Frame2};
+					static_cast<GLVertexBuffer *>(draw.Buffer->vertexBuffer())->Bind(offsets);
+					if (draw.Indexed)
+						static_cast<GLIndexBuffer *>(draw.Buffer->indexBuffer())->Bind();
+					lastBuffer = draw.Buffer;
+					lastFrame1 = draw.Frame1;
+					lastFrame2 = draw.Frame2;
+				}
 				if (draw.Indexed)
 				{
-					static_cast<GLIndexBuffer *>(draw.Buffer->indexBuffer())->Bind();
 					glDrawElements(GL_TRIANGLES, draw.Count, GL_UNSIGNED_INT, reinterpret_cast<void *>(size_t(draw.Start)));
 				}
 				else glDrawArrays(GL_TRIANGLES, draw.Start, draw.Count);
@@ -327,6 +363,9 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 	glColorMask(oldColorMask[0], oldColorMask[1], oldColorMask[2], oldColorMask[3]);
 	if (oldCull) glEnable(GL_CULL_FACE);
 	if (oldClamp) glEnable(GL_DEPTH_CLAMP);
+	BindTexture(18);
+	glBindSampler(18, 0);
+	glActiveTexture(GL_TEXTURE0);
 	Draws.Clear();
 	Ready = sm.ModelDepthReady = true;
 	++Version;

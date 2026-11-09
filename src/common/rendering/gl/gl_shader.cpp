@@ -876,11 +876,7 @@ bool FShader::Bind()
 		for (int i = 0; i < 5; ++i) rows[i] = screen->mShadowMap.FogColors[i][3];
 		glUniform1fv(mModelShadowRows, 5, rows);
 		glUniform1fv(mModelShadowWeights, 5, screen->mShadowMap.FogWeights);
-		GLint active;
-		glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
-		GLRenderer->mModelShadowMap->BindTexture(18);
-		glBindSampler(18, 0);
-		glActiveTexture(active);
+
 	}
 	return true;
 }
@@ -927,7 +923,7 @@ FShaderManager::FShaderManager()
 {
 	for (int passType = 0; passType < MAX_PASS_TYPES; passType++)
 	{
-		mPassShaders.Push(new FShaderCollection((EPassType)passType));
+		mPassShaders.Push(new FShaderCollection((EPassType)passType, true));
 		mModelPassShaders.Push(nullptr);
 	}
 }
@@ -959,16 +955,6 @@ FShaderManager::~FShaderManager()
 
 FShaderCollection *FShaderManager::GetCollection(EPassType passType)
 {
-	if (screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady)
-	{
-		auto &collection = mModelPassShaders[passType];
-		if (!collection)
-		{
-			collection = new FShaderCollection(passType, true);
-			while (!collection->CompileNextShader()) { }
-		}
-		return collection;
-	}
 	return mPassShaders[passType];
 }
 
