@@ -515,7 +515,22 @@ double IQMModel::FindFramerate(FName name)
 void IQMModel::RenderFrame(FModelRenderer* renderer, FGameTexture* skin, int frame1, int frame2, double inter, FTranslationID translation, const FTextureID* surfaceskinids, int boneStartPosition)
 {
 
-	renderer->SetupFrame(this, 0, 0, NumVertices, boneStartPosition >= 0 ? boneStartPosition : screen->mBones->UploadBones(boneData));
+	int effectiveBoneStart = boneStartPosition;
+	if (effectiveBoneStart < 0 && boneData.Size() > 0 && !mCachedBonesAreIdentity)
+	{
+		unsigned int curClear = screen->mBones->GetClearCount();
+		if (mBoneCacheValid && mLastUploadClearCount == curClear && mLastUploadBoneIndex >= 0)
+		{
+			effectiveBoneStart = mLastUploadBoneIndex;
+		}
+		else
+		{
+			effectiveBoneStart = screen->mBones->UploadBones(boneData);
+			mLastUploadClearCount = curClear;
+			mLastUploadBoneIndex = effectiveBoneStart;
+		}
+	}
+	renderer->SetupFrame(this, 0, 0, NumVertices, effectiveBoneStart);
 
 	FGameTexture* lastSkin = nullptr;
 	for (unsigned i = 0; i < Meshes.Size(); i++)
@@ -741,6 +756,17 @@ const TArray<VSMatrix>* IQMModel::CalculateBonesIQMSpecialized(int frame1, int f
 	frame1 = clamp(frame1, 0, (animationFrames.SSize() - 1) / numbones);
 	frame2 = clamp(frame2, 0, (animationFrames.SSize() - 1) / numbones);
 
+	if constexpr (!useIn && !useOut)
+	{
+		if (!precalculated && !animationData && mBoneCacheValid &&
+			frame1 == mCachedFrame1 && frame2 == mCachedFrame2 && inter == mCachedInter &&
+			frame1_prev == mCachedFrame1Prev && inter1_prev == mCachedInter1Prev &&
+			frame2_prev == mCachedFrame2Prev && inter2_prev == mCachedInter2Prev)
+		{
+			return mCachedBonesAreIdentity ? nullptr : &boneData;
+		}
+	}
+
 	unsigned int offset1 = frame1 * numbones;
 	unsigned int offset2 = frame2 * numbones;
 
@@ -851,6 +877,45 @@ const TArray<VSMatrix>* IQMModel::CalculateBonesIQMSpecialized(int frame1, int f
 				result.multMatrix(inversebaseframe[i]);
 			}
 			result.multMatrix(swapYZ);
+		}
+	}
+
+	if constexpr (!useIn && !useOut)
+	{
+		if (!precalculated && !animationData)
+		{
+			mBoneCacheValid = true;
+			mCachedFrame1 = frame1;
+			mCachedFrame2 = frame2;
+			mCachedInter = inter;
+			mCachedFrame1Prev = frame1_prev;
+			mCachedInter1Prev = inter1_prev;
+			mCachedFrame2Prev = frame2_prev;
+			mCachedInter2Prev = inter2_prev;
+			mLastUploadBoneIndex = -1;
+
+			bool allIdentity = true;
+			for (int i = 0; i < numbones && allIdentity; i++)
+			{
+				const float *mat = boneData[i].get();
+				for (int k = 0; k < 16; k++)
+				{
+					float expected = (k % 5 == 0) ? 1.0f : 0.0f;
+					if (fabsf(mat[k] - expected) > 1e-5f)
+					{
+						allIdentity = false;
+						break;
+					}
+				}
+			}
+			mCachedBonesAreIdentity = allIdentity;
+			if (allIdentity) return nullptr;
+		}
+		else
+		{
+			mBoneCacheValid = false;
+			mCachedBonesAreIdentity = false;
+			mLastUploadBoneIndex = -1;
 		}
 	}
 
@@ -992,12 +1057,10 @@ const TArray<VSMatrix>* IQMModel::CalculateBonesOnlyOffsets(TArray<BoneOverride>
 		}
 		else
 		{
-			boneData.Resize(numbones);
-
-			for (int i = 0; i < numbones; i++)
-			{
-				boneData[i].loadIdentity();
-			}
+			mBoneCacheValid = false;
+			mCachedBonesAreIdentity = true;
+			mLastUploadBoneIndex = -1;
+			return nullptr;
 		}
 	}
 

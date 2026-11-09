@@ -182,6 +182,17 @@ private:
 	uint32_t NumVertices = 0;
 
 	TArray<VSMatrix> boneData; // temporary array, used to hold animation data during rendering, set during CalculateBones, uploaded during RenderFrame
+	bool mBoneCacheValid = false;
+	bool mCachedBonesAreIdentity = false;
+	int mCachedFrame1 = -1;
+	int mCachedFrame2 = -1;
+	float mCachedInter = -2.0f;
+	int mCachedFrame1Prev = -1;
+	float mCachedInter1Prev = -2.0f;
+	int mCachedFrame2Prev = -1;
+	float mCachedInter2Prev = -2.0f;
+	unsigned int mLastUploadClearCount = 0;
+	int mLastUploadBoneIndex = -1;
 
 	TArray<FModelVertex> Vertices;
 
@@ -190,6 +201,7 @@ private:
 	TArray<TRS> TRSData;
 public:
 	int NumJoints() override { return Joints.SSize(); }
+	bool HasIdentityBones() const { return mCachedBonesAreIdentity || Joints.SSize() == 0; }
 	int FindJoint(FName name) override
 	{
 		int *j = NamedJoints.CheckKey(name);

@@ -60,6 +60,7 @@ BoneBuffer::~BoneBuffer()
 void BoneBuffer::Clear()
 {
 	mIndex = 0;
+	mClearCount++;
 
 	mPipelinePos++;
 	mPipelinePos %= mPipelineNbr;
