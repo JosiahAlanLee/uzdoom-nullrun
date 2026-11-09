@@ -107,14 +107,21 @@ vec3 ProcessMaterialLight(Material material, vec3 ambientLight)
 			for(int i=lightRange.x; i<lightRange.y; i+=4)
 			{
 				vec4 lightpos = lights[i];
+				vec3 d = lightpos.xyz - worldpos;
+				float dist2 = dot(d, d);
+				if (dist2 >= lightpos.w * lightpos.w)
+					continue;
+
 				vec4 lightcolor = lights[i+1];
 				vec4 lightspot1 = lights[i+2];
 				vec4 lightspot2 = lights[i+3];
 
-				vec3 L = normalize(lightpos.xyz - worldpos);
+				float invDist = inversesqrt(max(dist2, 1e-12));
+				float lightdistance = dist2 * invDist;
+				vec3 L = d * invDist;
 				vec3 H = normalize(V + L);
 
-				float attenuation = linearDistanceAttenuation(lightpos);
+				float attenuation = clamp((lightpos.w - lightdistance) / lightpos.w, 0.0, 1.0);
 				if (lightspot1.w == 1.0)
 					attenuation *= spotLightAttenuation(lightpos, lightspot1.xyz, lightspot2.x, lightspot2.y);
 				float diffuseAttenuation = attenuation;
@@ -157,14 +164,21 @@ vec3 ProcessMaterialLight(Material material, vec3 ambientLight)
 			for(int i=lightRange.y; i<lightRange.z; i+=4)
 			{
 				vec4 lightpos = lights[i];
+				vec3 d = lightpos.xyz - worldpos;
+				float dist2 = dot(d, d);
+				if (dist2 >= lightpos.w * lightpos.w)
+					continue;
+
 				vec4 lightcolor = lights[i+1];
 				vec4 lightspot1 = lights[i+2];
 				vec4 lightspot2 = lights[i+3];
 
-				vec3 L = normalize(lightpos.xyz - worldpos);
+				float invDist = inversesqrt(max(dist2, 1e-12));
+				float lightdistance = dist2 * invDist;
+				vec3 L = d * invDist;
 				vec3 H = normalize(V + L);
 
-				float attenuation = linearDistanceAttenuation(lightpos);
+				float attenuation = clamp((lightpos.w - lightdistance) / lightpos.w, 0.0, 1.0);
 				if (lightspot1.w == 1.0)
 					attenuation *= spotLightAttenuation(lightpos, lightspot1.xyz, lightspot2.x, lightspot2.y);
 				float diffuseAttenuation = attenuation;

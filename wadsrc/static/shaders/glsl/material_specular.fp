@@ -18,19 +18,22 @@
 vec2 lightAttenuation(int i, vec3 normal, vec3 viewdir, float lightcolorA, float glossiness, float specularLevel)
 {
 	vec4 lightpos = lights[i];
+	vec3 d = lightpos.xyz - pixelpos.xyz;
+	float dist2 = dot(d, d);
+	if (dist2 >= lightpos.w * lightpos.w)
+		return vec2(0.0); // Early out lights touching surface but not this fragment
+
 	vec4 lightspot1 = lights[i+2];
 	vec4 lightspot2 = lights[i+3];
 
-	float lightdistance = distance(lightpos.xyz, pixelpos.xyz);
-	if (lightpos.w < lightdistance)
-		return vec2(0.0); // Early out lights touching surface but not this fragment
-
+	float invDist = inversesqrt(max(dist2, 1e-12));
+	float lightdistance = dist2 * invDist;
 	float attenuation = clamp((lightpos.w - lightdistance) / lightpos.w, 0.0, 1.0);
 
 	if (lightspot1.w == 1.0)
 		attenuation *= spotLightAttenuation(lightpos, lightspot1.xyz, lightspot2.x, lightspot2.y);
 
-	vec3 lightdir = normalize(lightpos.xyz - pixelpos.xyz);
+	vec3 lightdir = d * invDist;
 
 	float specularAttenuation = attenuation;
 	if (lightcolorA < 0.0) specularAttenuation *= clamp(dot(normal,lightdir),0.0,1.0);
