@@ -61,29 +61,21 @@ layout(std430, binding = 8) buffer LightActorCasters
 // Overlap test between line segment and axis-aligned bounding box. Returns true if they overlap.
 bool overlapRayAABB(vec2 ray_start2d, vec2 ray_end2d, vec2 aabb_min2d, vec2 aabb_max2d)
 {
-	// To do: simplify test to use a 2D test
-	vec3 ray_start = vec3(ray_start2d, 0.0);
-	vec3 ray_end = vec3(ray_end2d, 0.0);
-	vec3 aabb_min = vec3(aabb_min2d, -1.0);
-	vec3 aabb_max = vec3(aabb_max2d, 1.0);
+	vec2 c = (ray_start2d + ray_end2d) * 0.5f;
+	vec2 w = ray_end2d - c;
+	vec2 h = (aabb_max2d - aabb_min2d) * 0.5f;
 
-	vec3 c = (ray_start + ray_end) * 0.5f;
-	vec3 w = ray_end - c;
-	vec3 h = (aabb_max - aabb_min) * 0.5f; // aabb.extents();
+	c -= (aabb_max2d + aabb_min2d) * 0.5f;
 
-	c -= (aabb_max + aabb_min) * 0.5f; // aabb.center();
+	vec2 v = abs(w);
 
-	vec3 v = abs(w);
+	if (abs(c.x) > v.x + h.x || abs(c.y) > v.y + h.y)
+		return false;
 
-	if (abs(c.x) > v.x + h.x || abs(c.y) > v.y + h.y || abs(c.z) > v.z + h.z)
-		return false; // disjoint;
+	if (abs(c.x * w.y - c.y * w.x) > h.x * v.y + h.y * v.x)
+		return false;
 
-	if (abs(c.y * w.z - c.z * w.y) > h.y * v.z + h.z * v.y ||
-		abs(c.x * w.z - c.z * w.x) > h.x * v.z + h.z * v.x ||
-		abs(c.x * w.y - c.y * w.x) > h.x * v.y + h.y * v.x)
-		return false; // disjoint;
-
-	return true; // overlap;
+	return true;
 }
 
 // Intersection test between two line segments.
