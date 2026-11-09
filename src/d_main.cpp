@@ -1145,6 +1145,19 @@ void D_ShowLoadingCard(const char *phase, bool revealWindow)
 	// Initialize viewport/render buffers before any capture. On startup there
 	// is no previous frame; seed a defined black frame while still hidden.
 	screen->BeginFrame();
+	if (LoadingCardVisible && !revealWindow)
+	{
+		twod->Begin(screen->GetWidth(), screen->GetHeight());
+		ClearRect(twod, 0, 0, screen->GetWidth(), screen->GetHeight(), 0, 0);
+		DrawTexture(twod, art, 0, 0, DTA_Fullscreen, true,
+			DTA_Masked, false, DTA_BilinearFilter, true, TAG_DONE);
+		DrawText(twod, SmallFont, CR_WHITE,
+			(320 - SmallFont->StringWidth(phase)) / 2, 184, phase,
+			DTA_320x200, true, TAG_DONE);
+		End2DAndUpdate();
+		Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_READY phase=%s\n", phase);
+		return;
+	}
 	if (revealWindow)
 	{
 		twod->Begin(screen->GetWidth(), screen->GetHeight());
@@ -4027,16 +4040,19 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 	{
 		LoadingCardRendererReady = false;
 		V_Init2();
+		if (!batchrun) Printf ("V_Init: allocate screen.\n");
+		while (!screen->CompileNextShader())
+		{
+		}
+		twod->fullscreenautoaspect = gameinfo.fullscreenautoaspect;
+		twod->Begin(screen->GetWidth(), screen->GetHeight());
+		twod->End();
+		LoadingCardRendererReady = true;
 		D_ShowLoadingCard("Initializing renderer", true);
-	}
-
-	if (!(batchrun || norun)) Printf ("V_Init: allocate screen.\n");
-	if (!(restart || norun))
-	{
-		screen->CompileNextShader();
 	}
 	else if(!norun)
 	{
+		if (!batchrun) Printf ("V_Init: allocate screen.\n");
 		// Update screen palette when restarting
 		screen->UpdatePalette();
 	}
@@ -4086,17 +4102,7 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 			StartScreen = NULL;
 		}
 
-		D_ShowLoadingCard("Compiling shaders");
-		while(!screen->CompileNextShader())
-		{
-			// here we can do some visual updates later
-		}
-		twod->fullscreenautoaspect = gameinfo.fullscreenautoaspect;
-		// Initialize the size of the 2D drawer so that an attempt to access it outside the draw code won't crash.
-		twod->Begin(screen->GetWidth(), screen->GetHeight());
-		twod->End();
-		LoadingCardRendererReady = true;
-		D_ShowLoadingCard("Preparing first frame", true);
+		D_ShowLoadingCard("Preparing first frame");
 		UpdateJoystickMenu(NULL);
 		UpdateVRModes();
 		Local_Job_Init();
