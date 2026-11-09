@@ -140,8 +140,6 @@ bool FGLRenderState::ApplyShader()
     activeShader->muNrPlateTint.Set(&mStreamData.nrPlateTint.X);
 	activeShader->muTimer.Set((double)(screen->FrameTime - firstFrame) * (double)mShaderTimer / 1000.);
 	activeShader->muAlphaThreshold.Set(mAlphaThreshold);
-	activeShader->muLightIndex.Set(-1);
-	activeShader->muBoneIndexBase.Set(-1);
 	activeShader->muModelFeatures.Set(mModelMatrixEnabled ? ((gl_model_dqs ? 1 : 0) | (gl_model_readability ? 2 : 0)) : 0);
 	activeShader->muClipSplit.Set(mClipSplit);
 	activeShader->muSpecularMaterial.Set(mGlossiness, mSpecularLevel);
@@ -192,15 +190,22 @@ bool FGLRenderState::ApplyShader()
 
 	if (mModelMatrixEnabled)
 	{
-		matrixToGL(mModelMatrix, activeShader->modelmatrix_index);
-		VSMatrix norm;
-		norm.computeNormalMatrix(mModelMatrix);
-		matrixToGL(norm, activeShader->normalmodelmatrix_index);
-		activeShader->currentModelMatrixState = true;
+		if (!activeShader->currentModelMatrixState || !activeShader->hasCachedModelMatrix ||
+			memcmp(activeShader->lastModelMatrix, mModelMatrix.get(), 16 * sizeof(float)) != 0)
+		{
+			memcpy(activeShader->lastModelMatrix, mModelMatrix.get(), 16 * sizeof(float));
+			activeShader->hasCachedModelMatrix = true;
+			matrixToGL(mModelMatrix, activeShader->modelmatrix_index);
+			VSMatrix norm;
+			norm.computeNormalMatrix(mModelMatrix);
+			matrixToGL(norm, activeShader->normalmodelmatrix_index);
+			activeShader->currentModelMatrixState = true;
+		}
 	}
 	else if (activeShader->currentModelMatrixState)
 	{
 		activeShader->currentModelMatrixState = false;
+		activeShader->hasCachedModelMatrix = false;
 		matrixToGL(identityMatrix, activeShader->modelmatrix_index);
 		matrixToGL(identityMatrix, activeShader->normalmodelmatrix_index);
 	}
@@ -408,14 +413,13 @@ void FGLRenderState::ApplyBlendMode()
 		blendequation = GL_FUNC_ADD;
 	}
 
-	// Checks must be disabled until all draw code has been converted.
-	//if (srcblend != stSrcBlend || dstblend != stDstBlend)
+	if (srcblend != stSrcBlend || dstblend != stDstBlend)
 	{
 		stSrcBlend = srcblend;
 		stDstBlend = dstblend;
 		glBlendFunc(srcblend, dstblend);
 	}
-	//if (blendequation != stBlendEquation)
+	if (blendequation != stBlendEquation)
 	{
 		stBlendEquation = blendequation;
 		glBlendEquation(blendequation);
