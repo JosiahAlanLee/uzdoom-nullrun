@@ -1821,6 +1821,16 @@ class GLDefsParser
 				{
 					shaderdesc.FogNoHistory = true;
 				}
+				else if (sc.Compare("persistenthistory"))
+				{
+					shaderdesc.PersistentHistory = true;
+				}
+				else if (sc.Compare("stateshader"))
+				{
+					sc.MustGetString();
+					shaderdesc.StateShaderLumpName = sc.String;
+					shaderdesc.PersistentHistory = true;
+				}
 				else if (sc.Compare("resolutionscale"))
 				{
 					sc.MustGetFloat();
@@ -1844,8 +1854,16 @@ class GLDefsParser
 
 			if (shaderdesc.FogNoHistory && !shaderdesc.FogLayer)
 				sc.ScriptError("FogNoHistory requires FogLayer");
-			if (shaderdesc.ResolutionScale != 1.0f && !shaderdesc.FogLayer)
-				sc.ScriptError("ResolutionScale requires FogLayer");
+			if (shaderdesc.ResolutionScale != 1.0f && !shaderdesc.FogLayer && !shaderdesc.PersistentHistory)
+				sc.ScriptError("ResolutionScale requires FogLayer or PersistentHistory");
+			if (shaderdesc.PersistentHistory)
+			{
+				for (const char *name : { "HistoryTexture", "HistoryValid" })
+				{
+					if (shaderdesc.Uniforms.CheckKey(name) || shaderdesc.Textures.CheckKey(name))
+						sc.ScriptError("PersistentHistory reserves '%s'", name);
+				}
+			}
 			if (shaderdesc.NeedsDepth && shaderdesc.Target.Compare("beforebloom") != 0)
 				sc.ScriptError("NeedsDepth requires the beforebloom target");
 			if (shaderdesc.NeedsDepth)

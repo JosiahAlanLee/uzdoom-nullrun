@@ -856,7 +856,7 @@ public:
 	PPCustomShaderInstance(PostProcessShader *desc, std::unique_ptr<PPPersistentBuffer> *lastInputTexture);
 
 	void Run(PPRenderState *renderstate);
-	void ResetFogHistory() { FogHistoryValid = false; }
+	void ResetFogHistory() { FogHistoryValid = false; HistoryValid = false; }
 
 	PostProcessShader *Desc = nullptr;
 
@@ -881,8 +881,12 @@ private:
 	std::map<FString, size_t> FieldOffset;
 
 	std::unique_ptr<PPPersistentBuffer> *LastInputTexture;
+	PPShader StateShader;
+	std::unique_ptr<PPPersistentBuffer> History;
+	bool HistoryValid = false;
 	int LastInputTextureBinding = -1;
 	int DepthTextureBinding = -1;
+	int HistoryTextureBinding = -1;
 };
 
 class PPCustomShaders

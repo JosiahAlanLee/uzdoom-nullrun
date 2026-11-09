@@ -61,6 +61,8 @@ struct PostProcessShader
 	bool NeedsDepth = false;
 	bool FogLayer = false;
 	bool FogNoHistory = false;
+	bool PersistentHistory = false;
+	FString StateShaderLumpName;
 	float ResolutionScale = 1.0f;
 
 	TMap<FString, PostProcessUniformValue> Uniforms;

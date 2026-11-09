@@ -1045,6 +1045,8 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
         AddUniformField(offset, "FogPlayerInner", UniformType::Float, sizeof(float));
         AddUniformField(offset, "FogModelShadows", UniformType::Int, sizeof(int));
     }
+	if (Desc->PersistentHistory)
+		AddUniformField(offset, "HistoryValid", UniformType::Int, sizeof(int));
 	UniformStructSize = ((int)offset + 15) / 16 * 16;
 
 	// Build the input textures
@@ -1072,13 +1074,18 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 		pipelineInOut += "out vec4 FragColor;\n";
 	}
 
-	LastInputTextureBinding = binding;
+	LastInputTextureBinding = binding++;
 	uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D LastInputTexture;\n", LastInputTextureBinding);
 
 	if (Desc->NeedsDepth)
 	{
-		DepthTextureBinding = binding + 1;
+		DepthTextureBinding = binding++;
 		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D DepthTexture;\n", DepthTextureBinding);
+	}
+	if (Desc->PersistentHistory)
+	{
+		HistoryTextureBinding = Desc->FogLayer ? (DepthTextureBinding + 3) : binding++;
+		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D HistoryTexture;\n", HistoryTextureBinding);
 	}
 
 	if (Desc->FogLayer)
@@ -1100,13 +1107,40 @@ float FogModelVisibility(vec3 doomPosition, int lightSlot) {
 	prolog += pipelineInOut;
 	// Note: Automatic uniforms (InputTimeDelta, InputTime, InputTimeGame) are added by backends
 
-	Shader = PPShader(Desc->ShaderLumpName, prolog, Fields);
+	Shader = PPShader(Desc->ShaderLumpName, prolog, Fields, Desc->ShaderVersion);
 	Shader.UniformBuffer = UniformStructSize > 128;
+	if (Desc->StateShaderLumpName.IsNotEmpty())
+	{
+		StateShader = PPShader(Desc->StateShaderLumpName, prolog, Fields, Desc->ShaderVersion);
+		StateShader.UniformBuffer = Shader.UniformBuffer;
+	}
 }
 
 void PPCustomShaderInstance::Run(PPRenderState *renderstate)
 {
 	renderstate->PushGroup(Desc->Name);
+
+	float histScale = Desc->StateShaderLumpName.IsNotEmpty() ? Desc->ResolutionScale : 1.0f;
+	int histW = max(1, int(screen->mScreenViewport.width * histScale));
+	int histH = max(1, int(screen->mScreenViewport.height * histScale));
+	if (Desc->PersistentHistory && (!History || History->GetRead()->Width != histW || History->GetRead()->Height != histH))
+	{
+		History = std::make_unique<PPPersistentBuffer>(histW, histH, PixelFormat::Rgba16f);
+		HistoryValid = false;
+	}
+	if (Desc->PersistentHistory && Desc->StateShaderLumpName.IsNotEmpty())
+	{
+		renderstate->Clear();
+		renderstate->Shader = &StateShader;
+		renderstate->Viewport = { 0, 0, histW, histH };
+		renderstate->SetNoBlend();
+		renderstate->SetOutputTexture(History->GetWrite());
+		SetTextures(renderstate);
+		SetUniforms(renderstate);
+		renderstate->Draw();
+		History->Swap();
+		HistoryValid = true;
+	}
 
 	renderstate->Clear();
 	renderstate->Shader = &Shader;
@@ -1133,6 +1167,12 @@ void PPCustomShaderInstance::Run(PPRenderState *renderstate)
 
 	renderstate->Draw();
 	if (Desc->FogLayer) CompositeFog(renderstate);
+	if (Desc->PersistentHistory && Desc->StateShaderLumpName.IsEmpty())
+	{
+		renderstate->CopyToTexture(History->GetWrite());
+		History->Swap();
+		HistoryValid = true;
+	}
 
 	renderstate->PopGroup();
 }
@@ -1237,6 +1277,8 @@ void PPCustomShaderInstance::SetTextures(PPRenderState *renderstate)
 			renderstate->SetInputSpecialType(DepthTextureBinding + 2, PPTextureType::ModelShadowMap);
 		else renderstate->SetInputTexture(DepthTextureBinding + 2, &hw_postprocess.customShaders.DepthTexture);
 	}
+	if (Desc->PersistentHistory && History && HistoryTextureBinding >= 0)
+		renderstate->SetInputTexture(HistoryTextureBinding, History->GetRead(), PPFilterMode::Linear, PPWrapMode::Clamp);
 	if (LastInputTexture && *LastInputTexture && LastInputTextureBinding >= 0)
 	{
 		auto texture = (*LastInputTexture)->GetRead();
@@ -1346,6 +1388,11 @@ void PPCustomShaderInstance::SetUniforms(PPRenderState *renderstate)
 		auto &sm = screen->mShadowMap;
 		memcpy(&uniforms[FieldOffset[FStringf("FogLightPosition%d", i)]], sm.Enabled() ? sm.FogPositions[i] : zero, 16);
 		memcpy(&uniforms[FieldOffset[FStringf("FogLightColor%d", i)]], sm.Enabled() ? sm.FogColors[i] : zero, 16);
+	}
+	if (Desc->PersistentHistory)
+	{
+		int valid = HistoryValid ? 1 : 0;
+		memcpy(&uniforms[FieldOffset["HistoryValid"]], &valid, sizeof(valid));
 	}
 	renderstate->Uniforms.Data = uniforms;
 }
