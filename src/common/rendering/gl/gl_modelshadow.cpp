@@ -68,7 +68,7 @@ void FGLModelShadowMap::SetupFrame(FModel *model, unsigned frame1, unsigned fram
 	Frame1 = frame1;
 	Frame2 = frame2;
 	BoneBase = boneBase;
-	if (model->NumJoints() > 0 && BoneBase < 0) Buffer = nullptr;
+	if (model->NumJoints() > 0 && BoneBase < 0 && !static_cast<IQMModel *>(model)->HasIdentityBones()) Buffer = nullptr;
 	Interpolation = 0;
 }
 
