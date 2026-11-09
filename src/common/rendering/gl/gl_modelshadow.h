@@ -47,6 +47,10 @@ private:
 		int Start, Count;
 		bool Indexed;
 		AActor *Actor;
+		bool HasBounds;
+		float BoundsMin[3];
+		float BoundsMax[3];
+		uint32_t TileMask;
 	};
 	void Initialize();
 	struct { GLint ModelDQS, LightPosition, LightRadius, Face, ObjectToWorld, BoneBase, Interpolation; } Uniform;
@@ -58,5 +62,9 @@ private:
 	int Frame1 = 0, Frame2 = 0, BoneBase = -1;
 	float Interpolation = 0;
 	AActor *Actor = nullptr;
+	bool HasBounds = false;
+	float BoundsMin[3] = { 0.0f, 0.0f, 0.0f };
+	float BoundsMax[3] = { 0.0f, 0.0f, 0.0f };
+	uint32_t mClearedTileMask = 0;
 };
 }

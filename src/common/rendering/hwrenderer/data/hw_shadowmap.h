@@ -35,6 +35,7 @@ public:
 	TArray<AActor *> ModelCasters;
 	double ModelTicFrac = 0;
 	bool ModelDepthReady = false;
+	uint32_t ModelTileMask = 0;
 	int ModelDepthDraws = 0;
 	int ModelDepthTriangles = 0;
 	void MarkModelCaster(unsigned int index)

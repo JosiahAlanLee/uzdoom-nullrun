@@ -661,6 +661,17 @@ static inline void RenderModelFrame(FModelRenderer *renderer, int i, const FSpri
 	mdl->RenderFrame(renderer, tex, drawinfo.modelframe, nextFrame ? drawinfo.modelframenext : drawinfo.modelframe, nextFrame ? frameinfo.inter : -1.f, translation, ssidp, boneStartingPosition);
 }
 
+struct ActorFrameBoneCacheEntry
+{
+	AActor *actor;
+	double tic;
+	int boneStartingPosition;
+};
+static constexpr int MAX_ACTOR_BONE_CACHE = 64;
+static ActorFrameBoneCacheEntry sActorBoneCache[MAX_ACTOR_BONE_CACHE];
+static int sActorBoneCacheCount = 0;
+static unsigned int sActorBoneCacheClearCount = ~0u;
+
 void RenderFrameModels(FModelRenderer *renderer, FLevelLocals *Level, const FSpriteModelFrame *smf, const FState *curState, int curTics, double ticFrac, FTranslationID translation, AActor* actor)
 {
 	double tic = actor->GetModelTimer();
@@ -678,13 +689,42 @@ void RenderFrameModels(FModelRenderer *renderer, FLevelLocals *Level, const FSpr
 
 	int boneStartingPosition = -1;
 	bool evaluatedSingle = false;
+	bool canCacheActorBones = (actor != nullptr) && (is_decoupled || (frameinfo.smf_flags & MDL_MODELSAREATTACHMENTS));
+	unsigned int curClear = screen && screen->mBones ? screen->mBones->GetClearCount() : ~0u;
 
+	if (canCacheActorBones && curClear != ~0u)
+	{
+		if (sActorBoneCacheClearCount != curClear)
+		{
+			sActorBoneCacheClearCount = curClear;
+			sActorBoneCacheCount = 0;
+		}
+		else
+		{
+			for (int c = 0; c < sActorBoneCacheCount; ++c)
+			{
+				if (sActorBoneCache[c].actor == actor && sActorBoneCache[c].tic == tic)
+				{
+					boneStartingPosition = sActorBoneCache[c].boneStartingPosition;
+					evaluatedSingle = true;
+					break;
+				}
+			}
+		}
+	}
+
+	bool wasEvaluated = evaluatedSingle;
 	for (unsigned i = 0; i < frameinfo.modelsamount; i++)
 	{
 		if (CalcModelOverrides(i, smf, modelData, frameinfo, drawinfo, is_decoupled))
 		{
 			RenderModelFrame(renderer, i, smf, modelData, frameinfo, drawinfo, is_decoupled, tic, translation, boneStartingPosition, evaluatedSingle);
 		}
+	}
+
+	if (canCacheActorBones && !wasEvaluated && evaluatedSingle && curClear != ~0u && sActorBoneCacheCount < MAX_ACTOR_BONE_CACHE)
+	{
+		sActorBoneCache[sActorBoneCacheCount++] = { actor, tic, boneStartingPosition };
 	}
 }
 

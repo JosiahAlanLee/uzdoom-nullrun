@@ -1091,7 +1091,7 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 float FogModelVisibility(vec3 doomPosition, int lightSlot) {
     if(FogModelShadows==0) return 1.0;
     vec4 p[5]=vec4[5](FogLightPosition0,FogLightPosition1,FogLightPosition2,FogLightPosition3,FogLightPosition4);
-    return sampleModelShadow(FogModelShadowMap,(doomPosition-p[lightSlot].xyz).xzy,lightSlot);
+    return sampleModelShadow(FogModelShadowMap,(doomPosition-p[lightSlot].xyz).xzy,lightSlot,FogModelShadows);
 }
 )";
 	}
@@ -1336,7 +1336,8 @@ void PPCustomShaderInstance::SetUniforms(PPRenderState *renderstate)
 	{
 		memcpy(&uniforms[FieldOffset["FogPlayerDirection"]], screen->mShadowMap.FogPlayerDirection, 16);
 		memcpy(&uniforms[FieldOffset["FogPlayerInner"]], &screen->mShadowMap.FogPlayerInner, sizeof(float));
-		int ready = screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady && !screen->IsVulkan();
+		int ready = (screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady && !screen->IsVulkan())
+			? int(screen->mShadowMap.ModelTileMask) : 0;
 		memcpy(&uniforms[FieldOffset["FogModelShadows"]], &ready, sizeof(ready));
 	}
 	if (Desc->FogLayer) for (int i = 0; i < 5; ++i)

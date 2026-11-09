@@ -300,6 +300,22 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 			bound.BBMaxs[2] = reader.ReadFloat();
 			bound.XYRadius = reader.ReadFloat();
 			bound.Radius = reader.ReadFloat();
+			// IQM bounds are (X, Y, Z); FModelVertex is (X, Z, Y)
+			float bmin[3] = { bound.BBMins[0], bound.BBMins[2], bound.BBMins[1] };
+			float bmax[3] = { bound.BBMaxs[0], bound.BBMaxs[2], bound.BBMaxs[1] };
+			if (!mHasBounds)
+			{
+				for (int k = 0; k < 3; ++k) { mBoundsMin[k] = bmin[k]; mBoundsMax[k] = bmax[k]; }
+				mHasBounds = true;
+			}
+			else
+			{
+				for (int k = 0; k < 3; ++k)
+				{
+					if (bmin[k] < mBoundsMin[k]) mBoundsMin[k] = bmin[k];
+					if (bmax[k] > mBoundsMax[k]) mBoundsMax[k] = bmax[k];
+				}
+			}
 		}
 
 		reader.SeekTo(ofs_vertexarrays);
@@ -381,6 +397,22 @@ void IQMModel::LoadPosition(IQMFileReader& reader, const IQMVertexArray& vertexA
 			v.lu = lu;
 			v.lv = lv;
 			v.lindex = lindex;
+			if (!mHasBounds)
+			{
+				mBoundsMin[0] = mBoundsMax[0] = v.x;
+				mBoundsMin[1] = mBoundsMax[1] = v.y;
+				mBoundsMin[2] = mBoundsMax[2] = v.z;
+				mHasBounds = true;
+			}
+			else
+			{
+				if (v.x < mBoundsMin[0]) mBoundsMin[0] = v.x;
+				if (v.x > mBoundsMax[0]) mBoundsMax[0] = v.x;
+				if (v.y < mBoundsMin[1]) mBoundsMin[1] = v.y;
+				if (v.y > mBoundsMax[1]) mBoundsMax[1] = v.y;
+				if (v.z < mBoundsMin[2]) mBoundsMin[2] = v.z;
+				if (v.z > mBoundsMax[2]) mBoundsMax[2] = v.z;
+			}
 		}
 	}
 	else
@@ -542,15 +574,23 @@ void IQMModel::RenderFrame(FModelRenderer* renderer, FGameTexture* skin, int fra
 	if (effectiveBoneStart < 0 && boneData.Size() > 0 && !mCachedBonesAreIdentity)
 	{
 		unsigned int curClear = screen->mBones->GetClearCount();
-		if (mBoneCacheValid && mLastUploadClearCount == curClear && mLastUploadBoneIndex >= 0)
+		if (mActiveBoneCacheSlot >= 0)
 		{
-			effectiveBoneStart = mLastUploadBoneIndex;
+			auto &slot = mBoneCache[mActiveBoneCacheSlot];
+			if (slot.uploadClearCount == curClear && slot.uploadBoneIndex >= 0)
+			{
+				effectiveBoneStart = slot.uploadBoneIndex;
+			}
+			else
+			{
+				effectiveBoneStart = screen->mBones->UploadBones(slot.bones);
+				slot.uploadClearCount = curClear;
+				slot.uploadBoneIndex = effectiveBoneStart;
+			}
 		}
 		else
 		{
 			effectiveBoneStart = screen->mBones->UploadBones(boneData);
-			mLastUploadClearCount = curClear;
-			mLastUploadBoneIndex = effectiveBoneStart;
 		}
 	}
 	renderer->SetupFrame(this, 0, 0, NumVertices, effectiveBoneStart);
@@ -786,12 +826,21 @@ const TArray<VSMatrix>* IQMModel::CalculateBonesIQMSpecialized(int frame1, int f
 
 	if constexpr (!useIn && !useOut)
 	{
-		if (!precalculated && !animationData && mBoneCacheValid &&
-			frame1 == mCachedFrame1 && frame2 == mCachedFrame2 && inter == mCachedInter &&
-			frame1_prev == mCachedFrame1Prev && inter1_prev == mCachedInter1Prev &&
-			frame2_prev == mCachedFrame2Prev && inter2_prev == mCachedInter2Prev)
+		if (!precalculated && !animationData)
 		{
-			return mCachedBonesAreIdentity ? nullptr : &boneData;
+			for (int s = 0; s < BONE_CACHE_SLOTS; ++s)
+			{
+				auto &slot = mBoneCache[s];
+				if (slot.valid &&
+					frame1 == slot.frame1 && frame2 == slot.frame2 && fabsf(inter - slot.inter) <= 1e-4f &&
+					frame1_prev == slot.frame1Prev && fabsf(inter1_prev - slot.inter1Prev) <= 1e-4f &&
+					frame2_prev == slot.frame2Prev && fabsf(inter2_prev - slot.inter2Prev) <= 1e-4f)
+				{
+					mActiveBoneCacheSlot = s;
+					mCachedBonesAreIdentity = slot.isIdentity;
+					return slot.isIdentity ? nullptr : &slot.bones;
+				}
+			}
 		}
 	}
 
@@ -912,15 +961,18 @@ const TArray<VSMatrix>* IQMModel::CalculateBonesIQMSpecialized(int frame1, int f
 	{
 		if (!precalculated && !animationData)
 		{
-			mBoneCacheValid = true;
-			mCachedFrame1 = frame1;
-			mCachedFrame2 = frame2;
-			mCachedInter = inter;
-			mCachedFrame1Prev = frame1_prev;
-			mCachedInter1Prev = inter1_prev;
-			mCachedFrame2Prev = frame2_prev;
-			mCachedInter2Prev = inter2_prev;
-			mLastUploadBoneIndex = -1;
+			int s = mNextBoneCacheSlot;
+			mNextBoneCacheSlot = (mNextBoneCacheSlot + 1) % BONE_CACHE_SLOTS;
+			auto &slot = mBoneCache[s];
+			slot.valid = true;
+			slot.frame1 = frame1;
+			slot.frame2 = frame2;
+			slot.inter = inter;
+			slot.frame1Prev = frame1_prev;
+			slot.inter1Prev = inter1_prev;
+			slot.frame2Prev = frame2_prev;
+			slot.inter2Prev = inter2_prev;
+			slot.uploadBoneIndex = -1;
 
 			bool allIdentity = true;
 			for (int i = 0; i < numbones && allIdentity; i++)
@@ -936,14 +988,17 @@ const TArray<VSMatrix>* IQMModel::CalculateBonesIQMSpecialized(int frame1, int f
 					}
 				}
 			}
+			slot.isIdentity = allIdentity;
+			mActiveBoneCacheSlot = s;
 			mCachedBonesAreIdentity = allIdentity;
 			if (allIdentity) return nullptr;
+			slot.bones = boneData;
+			return &slot.bones;
 		}
 		else
 		{
-			mBoneCacheValid = false;
+			mActiveBoneCacheSlot = -1;
 			mCachedBonesAreIdentity = false;
-			mLastUploadBoneIndex = -1;
 		}
 	}
 
@@ -1086,9 +1141,8 @@ const TArray<VSMatrix>* IQMModel::CalculateBonesOnlyOffsets(TArray<BoneOverride>
 		}
 		else
 		{
-			mBoneCacheValid = false;
+			mActiveBoneCacheSlot = -1;
 			mCachedBonesAreIdentity = true;
-			mLastUploadBoneIndex = -1;
 			return nullptr;
 		}
 	}

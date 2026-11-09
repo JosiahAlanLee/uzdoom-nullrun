@@ -143,6 +143,7 @@ public:
 	virtual const TArray<VSMatrix>* CalculateBonesOnlyOffsets(TArray<BoneOverride> *in, BoneInfo *out, double time) { return nullptr; };
 
 	virtual const TArray<VSMatrix>* GetBasePose() {return nullptr;}
+	virtual bool GetModelBounds(float mins[3], float maxs[3]) const { return false; }
 
 	void SetVertexBuffer(int type, IModelVertexBuffer *buffer) { mVBuf[type] = buffer; }
 	IModelVertexBuffer *GetVertexBuffer(int type) const { return mVBuf[type]; }

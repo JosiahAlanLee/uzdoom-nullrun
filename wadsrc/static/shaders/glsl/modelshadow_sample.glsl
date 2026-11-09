@@ -31,12 +31,28 @@ float modelRadialDepth(sampler2D atlas,vec3 d,int slot)
     uv=clamp(uv,vec2(.5/256.0),vec2(1.0-.5/256.0));
     return texture(atlas,(uv+vec2(face,slot))/vec2(6,5)).r;
 }
-float sampleModelShadow(sampler2D atlas,vec3 d,int slot)
+float sampleModelShadow(sampler2D atlas,vec3 d,int slot,int tileMask)
 {
     float distance=length(d);if(distance<.25)return 1.0;
     int face;vec2 uv;modelCubeProject(d,face,uv);
+    if((tileMask&(1<<(slot*6+face)))==0)return 1.0;
     vec2 p=uv*256.0-.5,base=floor(p),f=fract(p);
     float lit=0.0;
+    if(base.x>=1.0&&base.x<=253.0&&base.y>=1.0&&base.y<=253.0){
+        ivec2 ib=ivec2(base)+ivec2(face*256,slot*256);
+        float wx[4]=float[4](.25-.25*f.x,.5-.25*f.x,.25+.25*f.x,.25*f.x);
+        float wy[4]=float[4](.25-.25*f.y,.5-.25*f.y,.25+.25*f.y,.25*f.y);
+        float farEdge=distance-2.0,nearEdge=distance-.5;
+        for(int y=-1;y<=2;++y){
+            float row=0.0;
+            for(int x=-1;x<=2;++x){
+                float depth=texelFetch(atlas,ib+ivec2(x,y),0).r;
+                row+=wx[x+1]*smoothstep(farEdge,nearEdge,depth);
+            }
+            lit+=wy[y+1]*row;
+        }
+        return clamp(lit,0.0,1.0);
+    }
     // Interpolate 3x3 PCF windows with a continuous four-tap tent per axis.
     // Every tap is reprojected, so taps outside a face use its neighbor,
     // never another light's atlas row. No time noise or moving kernel basis.
@@ -48,4 +64,8 @@ float sampleModelShadow(sampler2D atlas,vec3 d,int slot)
         lit+=weight.x*weight.y*smoothstep(distance-2.0,distance-.5,depth);
     }
     return clamp(lit,0.0,1.0);
+}
+float sampleModelShadow(sampler2D atlas,vec3 d,int slot)
+{
+    return sampleModelShadow(atlas,d,slot,0x3fffffff);
 }

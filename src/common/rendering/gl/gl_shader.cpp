@@ -557,7 +557,7 @@ bool FShader::StartLoad(const char * name, const char * vert_prog_lump, const ch
     float row=abs(lightcolorA)-1.0;
     for(int i=0;i<5;++i) if(ModelShadowPositions[i].w>0.0 && abs(ModelShadowRows[i]-row)<.1)
         // Fog intensity fades independently; the real light still needs solid shadows.
-        return sampleModelShadow(ModelShadowAtlas,pixelpos.xyz-lightpos.xyz,i);
+        return sampleModelShadow(ModelShadowAtlas,pixelpos.xyz-lightpos.xyz,i,ModelShadowEnabled);
     return 1.0;
 }
 
@@ -925,7 +925,8 @@ FShader::~FShader()
 bool FShader::Bind()
 {
 	GLRenderer->mShaderManager->SetActiveShader(this);
-	bool ready = screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady;
+	int ready = (screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady)
+		? int(screen->mShadowMap.ModelTileMask) : 0;
 	if (mModelShadowEnabled >= 0 && ready != mModelShadowLastEnabled)
 	{
 		glUniform1i(mModelShadowEnabled, ready);

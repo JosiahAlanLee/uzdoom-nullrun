@@ -187,17 +187,29 @@ private:
 	uint32_t NumVertices = 0;
 
 	TArray<VSMatrix> boneData; // temporary array, used to hold animation data during rendering, set during CalculateBones, uploaded during RenderFrame
-	bool mBoneCacheValid = false;
+	static constexpr int BONE_CACHE_SLOTS = 8;
+	struct BoneCacheSlot
+	{
+		bool valid = false;
+		bool isIdentity = false;
+		int frame1 = -1;
+		int frame2 = -1;
+		float inter = -2.0f;
+		int frame1Prev = -1;
+		float inter1Prev = -2.0f;
+		int frame2Prev = -1;
+		float inter2Prev = -2.0f;
+		unsigned int uploadClearCount = 0;
+		int uploadBoneIndex = -1;
+		TArray<VSMatrix> bones;
+	};
+	BoneCacheSlot mBoneCache[BONE_CACHE_SLOTS];
+	int mNextBoneCacheSlot = 0;
+	int mActiveBoneCacheSlot = -1;
 	bool mCachedBonesAreIdentity = false;
-	int mCachedFrame1 = -1;
-	int mCachedFrame2 = -1;
-	float mCachedInter = -2.0f;
-	int mCachedFrame1Prev = -1;
-	float mCachedInter1Prev = -2.0f;
-	int mCachedFrame2Prev = -1;
-	float mCachedInter2Prev = -2.0f;
-	unsigned int mLastUploadClearCount = 0;
-	int mLastUploadBoneIndex = -1;
+	bool mHasBounds = false;
+	float mBoundsMin[3] = { 0.0f, 0.0f, 0.0f };
+	float mBoundsMax[3] = { 0.0f, 0.0f, 0.0f };
 
 	TArray<FModelVertex> Vertices;
 
@@ -207,6 +219,12 @@ private:
 public:
 	int NumJoints() override { EnsureLoaded(); return Joints.SSize(); }
 	bool HasIdentityBones() const { return mCachedBonesAreIdentity || Joints.SSize() == 0; }
+	bool GetModelBounds(float mins[3], float maxs[3]) const override
+	{
+		if (!mHasBounds) return false;
+		for (int i = 0; i < 3; ++i) { mins[i] = mBoundsMin[i]; maxs[i] = mBoundsMax[i]; }
+		return true;
+	}
 	int FindJoint(FName name) override
 	{
 		EnsureLoaded();

@@ -70,16 +70,19 @@ void FGLModelShadowMap::SetupFrame(FModel *model, unsigned frame1, unsigned fram
 	BoneBase = boneBase;
 	if (model->NumJoints() > 0 && BoneBase < 0 && !static_cast<IQMModel *>(model)->HasIdentityBones()) Buffer = nullptr;
 	Interpolation = 0;
+	HasBounds = Buffer ? model->GetModelBounds(BoundsMin, BoundsMax) : false;
 }
 
 void FGLModelShadowMap::DrawArrays(int start, int count)
 {
-	if (Buffer) Draws.Push({Buffer, Matrix, Frame1, Frame2, BoneBase, Interpolation, start, count, false, Actor});
+	if (Buffer) Draws.Push({Buffer, Matrix, Frame1, Frame2, BoneBase, Interpolation, start, count, false, Actor,
+		HasBounds, {BoundsMin[0], BoundsMin[1], BoundsMin[2]}, {BoundsMax[0], BoundsMax[1], BoundsMax[2]}, 0u});
 }
 
 void FGLModelShadowMap::DrawElements(int count, size_t offset)
 {
-	if (Buffer) Draws.Push({Buffer, Matrix, Frame1, Frame2, BoneBase, Interpolation, int(offset), count, true, Actor});
+	if (Buffer) Draws.Push({Buffer, Matrix, Frame1, Frame2, BoneBase, Interpolation, int(offset), count, true, Actor,
+		HasBounds, {BoundsMin[0], BoundsMin[1], BoundsMin[2]}, {BoundsMax[0], BoundsMax[1], BoundsMax[2]}, 0u});
 }
 
 void FGLModelShadowMap::Initialize()
@@ -127,6 +130,7 @@ void FGLModelShadowMap::BindTexture(int unit)
 void FGLModelShadowMap::Update(IShadowMap &sm)
 {
 	Ready = sm.ModelDepthReady = false;
+	sm.ModelTileMask = 0;
 	sm.ModelDepthDraws = sm.ModelDepthTriangles = 0;
 	if (!gl_light_shadowmap_models) { sm.ModelCasters.Clear(); return; }
 	bool hasLight = false;
@@ -222,10 +226,138 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 	glDepthFunc(GL_LESS);
 	glDepthMask(GL_TRUE);
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+	// Precompute per-draw world-space AABB and 30-bit (light, face) intersection mask once.
+	uint32_t activeTileMask = 0;
+	AActor *prevCullActor = nullptr;
+	uint32_t prevActorTileMask = 0;
+	for (auto &draw : Draws)
+	{
+		if (draw.Actor == prevCullActor && draw.Actor != nullptr)
+		{
+			draw.TileMask = prevActorTileMask;
+			activeTileMask |= prevActorTileMask;
+			continue;
+		}
+		double fraction = Net_ModifyObjectFrac(draw.Actor, sm.ModelTicFrac);
+		auto p = draw.Actor->InterpolatedPosition(fraction) + draw.Actor->WorldOffset;
+		p.Z += draw.Actor->GetBobOffset(fraction) - draw.Actor->Floorclip;
+		double core = std::min(4.0, double(draw.Actor->radius) * .25);
+
+		float cx, cy, cz, ex, ey, ez;
+		if (draw.HasBounds)
+		{
+			float m[16];
+			draw.Matrix.copy(m);
+			float lc[3] = {
+				0.5f * (draw.BoundsMin[0] + draw.BoundsMax[0]),
+				0.5f * (draw.BoundsMin[1] + draw.BoundsMax[1]),
+				0.5f * (draw.BoundsMin[2] + draw.BoundsMax[2])
+			};
+			float le[3] = {
+				0.5f * (draw.BoundsMax[0] - draw.BoundsMin[0]) + 4.0f,
+				0.5f * (draw.BoundsMax[1] - draw.BoundsMin[1]) + 4.0f,
+				0.5f * (draw.BoundsMax[2] - draw.BoundsMin[2]) + 4.0f
+			};
+			cx = m[0]*lc[0] + m[4]*lc[1] + m[8]*lc[2]  + m[12];
+			cy = m[1]*lc[0] + m[5]*lc[1] + m[9]*lc[2]  + m[13];
+			cz = m[2]*lc[0] + m[6]*lc[1] + m[10]*lc[2] + m[14];
+			ex = std::fabs(m[0])*le[0] + std::fabs(m[4])*le[1] + std::fabs(m[8])*le[2];
+			ey = std::fabs(m[1])*le[0] + std::fabs(m[5])*le[1] + std::fabs(m[9])*le[2];
+			ez = std::fabs(m[2])*le[0] + std::fabs(m[6])*le[1] + std::fabs(m[10])*le[2];
+		}
+		else
+		{
+			float halfH = std::max(16.0f, float(draw.Actor->Height) * 0.5f);
+			float radXY = std::max(float(draw.Actor->RenderRadius()), float(draw.Actor->radius)) * 1.25f + 16.0f;
+			cx = float(p.X);
+			cy = float(p.Z) + halfH;
+			cz = float(p.Y);
+			ex = radXY;
+			ey = halfH + 16.0f;
+			ez = radXY;
+		}
+
+		uint32_t mask = 0;
+		for (int l = 0; l < 5; ++l)
+		{
+			if (l == 4 && !gl_playerlamp_modelshadow) continue;
+			auto light = sm.FogPositions[l];
+			if (light[3] <= .25f) continue;
+			if ((p.X-light[0])*(p.X-light[0])+(p.Y-light[1])*(p.Y-light[1]) < core*core
+				&& light[2] >= p.Z && light[2] <= p.Z+draw.Actor->Height) continue;
+
+			float dx = cx - light[0];
+			float dy = cy - light[2];
+			float dz = cz - light[1];
+			float bx = std::max(0.0f, std::fabs(dx) - ex);
+			float by = std::max(0.0f, std::fabs(dy) - ey);
+			float bz = std::max(0.0f, std::fabs(dz) - ez);
+			if (bx*bx + by*by + bz*bz > light[3] * light[3]) continue;
+
+			// Exact axis-aligned box vs 90-degree cube-face frustum (with 3% PCF border margin)
+			constexpr float kMargin = 1.03f;
+			for (int face = 0; face < 6; ++face)
+			{
+				float qx, qy, qz, eqx, eqy, eqz;
+				if (face == 0)      { qx = -dz; qy = -dy; qz =  dx; eqx = ez; eqy = ey; eqz = ex; }
+				else if (face == 1) { qx =  dz; qy = -dy; qz = -dx; eqx = ez; eqy = ey; eqz = ex; }
+				else if (face == 2) { qx =  dx; qy =  dz; qz =  dy; eqx = ex; eqy = ez; eqz = ey; }
+				else if (face == 3) { qx =  dx; qy = -dz; qz = -dy; eqx = ex; eqy = ez; eqz = ey; }
+				else if (face == 4) { qx =  dx; qy = -dy; qz =  dz; eqx = ex; eqy = ey; eqz = ez; }
+				else                { qx = -dx; qy = -dy; qz = -dz; eqx = ex; eqy = ey; eqz = ez; }
+
+				float qzMax = qz + eqz;
+				if (qzMax <= 0.0f) continue;
+				float qxMin = std::max(0.0f, std::fabs(qx) - eqx);
+				float qyMin = std::max(0.0f, std::fabs(qy) - eqy);
+				if (qxMin > kMargin * qzMax || qyMin > kMargin * qzMax) continue;
+
+				mask |= (1u << (l * 6 + face));
+			}
+		}
+		draw.TileMask = mask;
+		activeTileMask |= mask;
+		prevCullActor = draw.Actor;
+		prevActorTileMask = mask;
+	}
+
 	const GLfloat clear[4] = {1.e30f, 0, 0, 0};
 	const GLfloat one = 1;
-	glClearBufferfv(GL_COLOR, 0, clear);
-	glClearBufferfv(GL_DEPTH, 0, &one);
+	uint32_t dirtyTileMask = activeTileMask | (~mClearedTileMask & 0x3fffffffu);
+	if (dirtyTileMask != 0)
+	{
+		if (dirtyTileMask == 0x3fffffffu)
+		{
+			glClearBufferfv(GL_COLOR, 0, clear);
+			glClearBufferfv(GL_DEPTH, 0, &one);
+		}
+		else
+		{
+			int minF = 6, maxF = -1, minL = 5, maxL = -1;
+			for (int l = 0; l < 5; ++l)
+			{
+				for (int face = 0; face < 6; ++face)
+				{
+					if (dirtyTileMask & (1u << (l * 6 + face)))
+					{
+						if (face < minF) minF = face;
+						if (face > maxF) maxF = face;
+						if (l < minL) minL = l;
+						if (l > maxL) maxL = l;
+					}
+				}
+			}
+			glEnable(GL_SCISSOR_TEST);
+			glScissor(minF * FaceSize, minL * FaceSize, (maxF - minF + 1) * FaceSize, (maxL - minL + 1) * FaceSize);
+			glClearBufferfv(GL_COLOR, 0, clear);
+			glClearBufferfv(GL_DEPTH, 0, &one);
+			glDisable(GL_SCISSOR_TEST);
+		}
+	}
+	mClearedTileMask = 0x3fffffffu & ~activeTileMask;
+	sm.ModelTileMask = activeTileMask;
+
 	Shader->Bind();
 	static_cast<GLDataBuffer *>(screen->mBones->GetBuffer())->BindBase();
 	glUniform1i(Uniform.ModelDQS, gl_model_dqs ? 1 : 0);
@@ -234,65 +366,40 @@ void FGLModelShadowMap::Update(IShadowMap &sm)
 	int lastFrame1 = -1, lastFrame2 = -1;
 	for (int l = 0; l < 5; ++l)
 	{
-		if (l == 4 && !gl_playerlamp_modelshadow) continue;
+		if (!(activeTileMask & (0x3fu << (l * 6)))) continue;
 		auto light = sm.FogPositions[l];
-		if (light[3] <= .25f) continue;
 		glUniform3f(Uniform.LightPosition, light[0], light[2], light[1]);
 		glUniform1f(Uniform.LightRadius, light[3]);
 		for (int face = 0; face < 6; ++face)
 		{
-			bool viewportSet = false;
+			uint32_t tileBit = 1u << (l * 6 + face);
+			if (!(activeTileMask & tileBit)) continue;
+			glViewport(face*FaceSize, l*FaceSize, FaceSize, FaceSize);
+			glUniform1i(Uniform.Face, face);
+			AActor *lastActor = nullptr;
+			int lastBoneBase = -2;
+			float lastInterp = -999.0f;
 			for (auto &draw : Draws)
 			{
-				// Match the submitted mesh origin, including offset/bob/floorclip.
-				double fraction = Net_ModifyObjectFrac(draw.Actor, sm.ModelTicFrac);
-				auto p = draw.Actor->InterpolatedPosition(fraction) + draw.Actor->WorldOffset;
-				p.Z += draw.Actor->GetBobOffset(fraction) - draw.Actor->Floorclip;
-				// A collision cylinder is much wider than a mesh's solid core.
-				// Only suppress lights essentially at its origin; close external
-				// lamps must still produce real geometry shadows.
-				double core = std::min(4.0, double(draw.Actor->radius) * .25);
-				if ((p.X-light[0])*(p.X-light[0])+(p.Y-light[1])*(p.Y-light[1]) < core*core
-					&& light[2] >= p.Z && light[2] <= p.Z+draw.Actor->Height) continue;
+				if (!(draw.TileMask & tileBit)) continue;
 
-				// Conservative bounding sphere vs light radius + 90-deg cube face frustum cull
-				double halfH = std::max(16.0, double(draw.Actor->Height) * 0.5);
-				double radXY = std::max(double(draw.Actor->RenderRadius()), double(draw.Actor->radius));
-				double actorR = radXY * 1.5 + halfH + 32.0;
-				double dx = p.X - double(light[0]);
-				double dy = (p.Z + halfH) - double(light[2]);
-				double dz = p.Y - double(light[1]);
-				double maxDist = double(light[3]) + actorR;
-				if (dx*dx + dy*dy + dz*dz > maxDist * maxDist) continue;
-
-				double qx, qy, qz;
-				if (face == 0) { qx = -dz; qy = -dy; qz = dx; }
-				else if (face == 1) { qx = dz; qy = -dy; qz = -dx; }
-				else if (face == 2) { qx = dx; qy = dz; qz = dy; }
-				else if (face == 3) { qx = dx; qy = -dz; qz = -dy; }
-				else if (face == 4) { qx = dx; qy = -dy; qz = dz; }
-				else { qx = -dx; qy = -dy; qz = -dz; }
-				double rSqrt2 = actorR * 1.4142135623730951;
-				if (qz < -actorR || (std::abs(qx) - qz) > rSqrt2 || (std::abs(qy) - qz) > rSqrt2) continue;
-
-				if (!viewportSet)
+				if (draw.Actor != lastActor || draw.BoneBase != lastBoneBase || draw.Interpolation != lastInterp || draw.Actor == nullptr)
 				{
-					glViewport(face*FaceSize, l*FaceSize, FaceSize, FaceSize);
-					glUniform1i(Uniform.Face, face);
-					viewportSet = true;
+					float matrix[16]; draw.Matrix.copy(matrix);
+					glUniformMatrix4fv(Uniform.ObjectToWorld, 1, GL_FALSE, matrix);
+					int boneBase = draw.BoneBase;
+					if (!screen->mBones->GetBufferType() && boneBase >= 0)
+					{
+						size_t start, size;
+						boneBase = screen->mBones->GetBinding(boneBase, &start, &size);
+						static_cast<GLDataBuffer *>(screen->mBones->GetBuffer())->BindRange(nullptr, start, size);
+					}
+					glUniform1i(Uniform.BoneBase, boneBase);
+					glUniform1f(Uniform.Interpolation, draw.Interpolation);
+					lastActor = draw.Actor;
+					lastBoneBase = draw.BoneBase;
+					lastInterp = draw.Interpolation;
 				}
-
-				float matrix[16]; draw.Matrix.copy(matrix);
-				glUniformMatrix4fv(Uniform.ObjectToWorld, 1, GL_FALSE, matrix);
-				int boneBase = draw.BoneBase;
-				if (!screen->mBones->GetBufferType() && boneBase >= 0)
-				{
-					size_t start, size;
-					boneBase = screen->mBones->GetBinding(boneBase, &start, &size);
-					static_cast<GLDataBuffer *>(screen->mBones->GetBuffer())->BindRange(nullptr, start, size);
-				}
-				glUniform1i(Uniform.BoneBase, boneBase);
-				glUniform1f(Uniform.Interpolation, draw.Interpolation);
 				if (draw.Buffer != lastBuffer || draw.Frame1 != lastFrame1 || draw.Frame2 != lastFrame2)
 				{
 					int offsets[2] = {draw.Frame1, draw.Frame2};
