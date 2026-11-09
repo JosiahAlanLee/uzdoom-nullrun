@@ -1614,6 +1614,10 @@ void D_Display ()
 		}
 	}
 	LoadingCardVisible = false;
+	if (gamestate == GS_DEMOSCREEN || (gamestate == GS_TITLELEVEL && gametic != 0))
+	{
+		screen->CompileNextShader();
+	}
 	cycles.Unclock();
 	FrameCycles = cycles;
 }

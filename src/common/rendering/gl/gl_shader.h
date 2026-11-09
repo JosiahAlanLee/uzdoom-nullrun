@@ -314,6 +314,7 @@ public:
 
 	FShader *BindEffect(int effect, EPassType passType);
 	FShader *Get(unsigned int eff, bool alphateston, EPassType passType);
+	void EnsureMaterialShader(unsigned int eff, EPassType passType);
 
 	void SetActiveShader(FShader *sh);
 	bool CompileNextShader();
@@ -323,6 +324,7 @@ private:
 	TArray<FShaderCollection*> mPassShaders;
 	TArray<FShaderCollection*> mModelPassShaders;
 	FShaderCollection *GetCollection(EPassType passType);
+	int mBootstrapStep = 0;
 	int mCompilePass = 0;
 
 	friend class FShader;
@@ -331,13 +333,15 @@ private:
 class FShaderCollection
 {
 	TArray<FShader*> mMaterialShaders;
-	TArray<FShader*> mMaterialShadersNAT;
 	FShader *mEffectShaders[MAX_EFFECTS];
 	int mCompileState = 0, mCompileIndex = 0;
 	EPassType mPassType;
 	bool mModelShadows = false;
 
 	void Clean();
+	void EnsureMaterialSize();
+	FShader *CompileMaterialShader(unsigned int eff);
+	FShader *CompileEffectShader(int effect);
 
 public:
 	FShaderCollection(EPassType passType, bool modelShadows = false);
@@ -349,13 +353,13 @@ public:
 
 	FShader *Get(unsigned int eff, bool alphateston)
 	{
-		// indices 0-2 match the warping modes, 3 no texture, the following are custom
-		if (!alphateston && eff < SHADER_NoTexture && mCompileState == -1)
-		{
-			return mMaterialShadersNAT[eff];	// Non-alphatest shaders are only created for default, warp1+2 and brightmap. The rest won't get used anyway
-		}
+		EnsureMaterialSize();
 		if (eff < mMaterialShaders.Size())
 		{
+			if (mMaterialShaders[eff] == NULL)
+			{
+				CompileMaterialShader(eff);
+			}
 			return mMaterialShaders[eff];
 		}
 		return NULL;

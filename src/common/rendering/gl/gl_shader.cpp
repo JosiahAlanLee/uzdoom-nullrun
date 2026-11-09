@@ -949,16 +949,30 @@ FShaderManager::FShaderManager()
 
 bool FShaderManager::CompileNextShader()
 {
-	if (mPassShaders[mCompilePass]->CompileNextShader())
+	if (mBootstrapStep == 0)
 	{
-		mCompilePass++;
-		if (mCompilePass >= MAX_PASS_TYPES)
+		mPassShaders[NORMAL_PASS]->Get(SHADER_Default, true);
+		mBootstrapStep = 1;
+		return false;
+	}
+	if (mBootstrapStep == 1)
+	{
+		mPassShaders[NORMAL_PASS]->Get(SHADER_NoTexture, true);
+		mBootstrapStep = 2;
+		return true;
+	}
+	if (mCompilePass >= 0 && mCompilePass < (int)mPassShaders.Size())
+	{
+		if (mPassShaders[mCompilePass]->CompileNextShader())
 		{
-			mCompilePass = -1;
-			return true;
+			mCompilePass++;
+			if (mCompilePass >= MAX_PASS_TYPES)
+			{
+				mCompilePass = -1;
+			}
 		}
 	}
-	return false;
+	return true;
 }
 
 FShaderManager::~FShaderManager()
@@ -987,9 +1001,17 @@ void FShaderManager::SetActiveShader(FShader *sh)
 	}
 }
 
+void FShaderManager::EnsureMaterialShader(unsigned int eff, EPassType passType)
+{
+	if ((r_skipmats && eff >= 3 && eff <= 4))
+		eff = 0;
+	if (passType < mPassShaders.Size())
+		GetCollection(passType)->Get(eff, true);
+}
+
 FShader *FShaderManager::BindEffect(int effect, EPassType passType)
 {
-	if (passType < mPassShaders.Size() && mCompilePass == -1)
+	if (passType < mPassShaders.Size())
 		return GetCollection(passType)->BindEffect(effect);
 	else
 		return nullptr;
@@ -997,10 +1019,6 @@ FShader *FShaderManager::BindEffect(int effect, EPassType passType)
 
 FShader *FShaderManager::Get(unsigned int eff, bool alphateston, EPassType passType)
 {
-	if (mCompilePass > -1)
-	{
-		return mPassShaders[0]->Get(0, false);
-	}
 	if ((r_skipmats && eff >= 3 && eff <= 4))
 		eff = 0;
 
@@ -1021,7 +1039,6 @@ FShaderCollection::FShaderCollection(EPassType passType, bool modelShadows)
 	mPassType = passType;
 	mModelShadows = modelShadows;
 	mMaterialShaders.Clear();
-	mMaterialShadersNAT.Clear();
 	for (int i = 0; i < MAX_EFFECTS; i++)
 	{
 		mEffectShaders[i] = NULL;
@@ -1039,6 +1056,59 @@ FShaderCollection::~FShaderCollection()
 	Clean();
 }
 
+void FShaderCollection::EnsureMaterialSize()
+{
+	unsigned int needed = FIRST_USER_SHADER + usershaders.Size();
+	while (mMaterialShaders.Size() < needed)
+	{
+		mMaterialShaders.Push(nullptr);
+	}
+}
+
+FShader *FShaderCollection::CompileMaterialShader(unsigned int eff)
+{
+	EnsureMaterialSize();
+	if (eff >= mMaterialShaders.Size())
+		return nullptr;
+	if (mMaterialShaders[eff] != nullptr)
+		return mMaterialShaders[eff];
+
+	FShader *shc = nullptr;
+	if (eff < FIRST_USER_SHADER)
+	{
+		shc = Compile(defaultshaders[eff].ShaderName, defaultshaders[eff].gettexelfunc, defaultshaders[eff].lightfunc, defaultshaders[eff].Defines, true, mPassType);
+	}
+	else
+	{
+		unsigned int i = eff - FIRST_USER_SHADER;
+		FString name = ExtractFileBase(usershaders[i].shader.GetChars());
+		FString defines = defaultshaders[usershaders[i].shaderType].Defines + usershaders[i].defines;
+		shc = Compile(name.GetChars(), usershaders[i].shader.GetChars(), defaultshaders[usershaders[i].shaderType].lightfunc, defines.GetChars(), true, mPassType);
+	}
+	mMaterialShaders[eff] = shc;
+	FlushShaderCache();
+	return shc;
+}
+
+FShader *FShaderCollection::CompileEffectShader(int effect)
+{
+	if (effect < 0 || effect >= MAX_EFFECTS)
+		return nullptr;
+	if (mEffectShaders[effect] != nullptr)
+		return mEffectShaders[effect];
+
+	FShader *eff = new FShader(effectshaders[effect].ShaderName, mModelShadows);
+	if (!eff->Load(effectshaders[effect].ShaderName, effectshaders[effect].vp, effectshaders[effect].fp1,
+					effectshaders[effect].fp2, effectshaders[effect].fp3, effectshaders[effect].defines))
+	{
+		delete eff;
+		return nullptr;
+	}
+	mEffectShaders[effect] = eff;
+	FlushShaderCache();
+	return eff;
+}
+
 //==========================================================================
 //
 //
@@ -1047,61 +1117,38 @@ FShaderCollection::~FShaderCollection()
 
 bool FShaderCollection::CompileNextShader()
 {
-	int i = mCompileIndex;
-	if (mCompileState == 0)
+	EnsureMaterialSize();
+	while (mCompileState == 0)
 	{
-		FShader *shc = Compile(defaultshaders[i].ShaderName, defaultshaders[i].gettexelfunc, defaultshaders[i].lightfunc, defaultshaders[i].Defines, true, mPassType);
-		mMaterialShaders.Push(shc);
-		mCompileIndex++;
-		if (defaultshaders[mCompileIndex].ShaderName == nullptr)
+		if (mCompileIndex >= (int)mMaterialShaders.Size())
 		{
 			mCompileIndex = 0;
-			mCompileState++;
-
+			mCompileState = 1;
+			break;
+		}
+		int idx = mCompileIndex++;
+		if (mMaterialShaders[idx] == nullptr)
+		{
+			CompileMaterialShader(idx);
+			return false;
 		}
 	}
-	else if (mCompileState == 1)
+	while (mCompileState == 1)
 	{
-		FShader *shc1 = Compile(defaultshaders[i].ShaderName, defaultshaders[i].gettexelfunc, defaultshaders[i].lightfunc, defaultshaders[i].Defines, false, mPassType);
-		mMaterialShadersNAT.Push(shc1);
-		mCompileIndex++;
-		if (mCompileIndex >= SHADER_NoTexture)
-		{
-			mCompileIndex = 0;
-			mCompileState++;
-			if (usershaders.Size() == 0) mCompileState++;
-		}
-	}
-	else if (mCompileState == 2)
-	{
-		FString name = ExtractFileBase(usershaders[i].shader.GetChars());
-		FString defines = defaultshaders[usershaders[i].shaderType].Defines + usershaders[i].defines;
-		FShader *shc = Compile(name.GetChars(), usershaders[i].shader.GetChars(), defaultshaders[usershaders[i].shaderType].lightfunc, defines.GetChars(), true, mPassType);
-		mMaterialShaders.Push(shc);
-		mCompileIndex++;
-		if (mCompileIndex >= (int)usershaders.Size())
-		{
-			mCompileIndex = 0;
-			mCompileState++;
-		}
-	}
-	else if (mCompileState == 3)
-	{
-		FShader *eff = new FShader(effectshaders[i].ShaderName, mModelShadows);
-		if (!eff->Load(effectshaders[i].ShaderName, effectshaders[i].vp, effectshaders[i].fp1,
-						effectshaders[i].fp2, effectshaders[i].fp3, effectshaders[i].defines))
-		{
-			delete eff;
-		}
-		else mEffectShaders[i] = eff;
-		mCompileIndex++;
 		if (mCompileIndex >= MAX_EFFECTS)
 		{
+			mCompileState = 2;
 			FlushShaderCache();
 			return true;
 		}
+		int idx = mCompileIndex++;
+		if (mEffectShaders[idx] == nullptr)
+		{
+			CompileEffectShader(idx);
+			return false;
+		}
 	}
-	return false;
+	return true;
 }
 
 //==========================================================================
@@ -1112,10 +1159,6 @@ bool FShaderCollection::CompileNextShader()
 
 void FShaderCollection::Clean()
 {
-	for (unsigned int i = 0; i < mMaterialShadersNAT.Size(); i++)
-	{
-		if (mMaterialShadersNAT[i] != NULL) delete mMaterialShadersNAT[i];
-	}
 	for (unsigned int i = 0; i < mMaterialShaders.Size(); i++)
 	{
 		if (mMaterialShaders[i] != NULL) delete mMaterialShaders[i];
@@ -1126,7 +1169,6 @@ void FShaderCollection::Clean()
 		mEffectShaders[i] = NULL;
 	}
 	mMaterialShaders.Clear();
-	mMaterialShadersNAT.Clear();
 }
 
 //==========================================================================
@@ -1141,7 +1183,7 @@ int FShaderCollection::Find(const char * shn)
 
 	for(unsigned int i=0;i<mMaterialShaders.Size();i++)
 	{
-		if (mMaterialShaders[i]->mName == sfn)
+		if (mMaterialShaders[i] != NULL && mMaterialShaders[i]->mName == sfn)
 		{
 			return i;
 		}
@@ -1158,10 +1200,17 @@ int FShaderCollection::Find(const char * shn)
 
 FShader *FShaderCollection::BindEffect(int effect)
 {
-	if (effect >= 0 && effect < MAX_EFFECTS && mEffectShaders[effect] != NULL)
+	if (effect >= 0 && effect < MAX_EFFECTS)
 	{
-		mEffectShaders[effect]->Bind();
-		return mEffectShaders[effect];
+		if (mEffectShaders[effect] == NULL)
+		{
+			CompileEffectShader(effect);
+		}
+		if (mEffectShaders[effect] != NULL)
+		{
+			mEffectShaders[effect]->Bind();
+			return mEffectShaders[effect];
+		}
 	}
 	return NULL;
 }

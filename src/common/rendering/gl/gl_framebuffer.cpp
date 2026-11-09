@@ -317,9 +317,27 @@ IHardwareTexture *OpenGLFrameBuffer::CreateHardwareTexture(int numchannels)
 	return new FHardwareTexture(numchannels);
 }
 
+void OpenGLFrameBuffer::StartPrecaching()
+{
+	if (GLRenderer != nullptr && GLRenderer->mShaderManager != nullptr)
+	{
+		EPassType pass = gl_ssao ? GBUFFER_PASS : NORMAL_PASS;
+		GLRenderer->mShaderManager->EnsureMaterialShader(SHADER_Default, pass);
+		GLRenderer->mShaderManager->EnsureMaterialShader(SHADER_NoTexture, pass);
+	}
+}
+
 void OpenGLFrameBuffer::PrecacheMaterial(FMaterial *mat, int translation)
 {
 	if (mat->Source()->GetUseType() == ETextureType::SWCanvas) return;
+
+	if (GLRenderer != nullptr && GLRenderer->mShaderManager != nullptr)
+	{
+		EPassType pass = gl_ssao ? GBUFFER_PASS : NORMAL_PASS;
+		GLRenderer->mShaderManager->EnsureMaterialShader(mat->GetShaderIndex(), pass);
+		if (hw_postprocess.water.Enabled() && pass != NORMAL_PASS)
+			GLRenderer->mShaderManager->EnsureMaterialShader(mat->GetShaderIndex(), NORMAL_PASS);
+	}
 
 	int numLayers = mat->NumLayers();
 	MaterialLayerInfo* layer;
