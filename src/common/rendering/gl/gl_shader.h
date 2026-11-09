@@ -286,6 +286,17 @@ class FShader
 	bool hasCachedModelMatrix = false;
 	float lastModelMatrix[16] = {};
 
+	struct PendingLoadState
+	{
+		FString name;
+		FString vp_comb;
+		FString fp_comb;
+		TArray<FString> filenames_for_error;
+		bool linkedFromBinary = false;
+		bool lightbuffertype = false;
+	};
+	PendingLoadState *mPending = nullptr;
+
 public:
 	FShader(const char *name, bool modelShadows = false)
 		: mName(name), mHasModelShadows(modelShadows)
@@ -295,6 +306,9 @@ public:
 
 	~FShader();
 
+	bool StartLoad(const char * name, const char * vert_prog_lump, const char * fragprog, const char * fragprog2, const char * light_fragprog, const char *defines);
+	bool FinishLoad();
+	bool IsPending() const { return mPending != nullptr; }
 	bool Load(const char * name, const char * vert_prog_lump, const char * fragprog, const char * fragprog2, const char * light_fragprog, const char *defines);
 
 	bool Bind();
@@ -315,6 +329,8 @@ public:
 	FShader *BindEffect(int effect, EPassType passType);
 	FShader *Get(unsigned int eff, bool alphateston, EPassType passType);
 	void EnsureMaterialShader(unsigned int eff, EPassType passType);
+	void QueueMaterialShader(unsigned int eff, EPassType passType);
+	void FinishQueuedShaders();
 
 	void SetActiveShader(FShader *sh);
 	bool CompileNextShader();
@@ -338,8 +354,10 @@ class FShaderCollection
 	EPassType mPassType;
 	bool mModelShadows = false;
 
+	bool mHasPending = false;
 	void Clean();
 	void EnsureMaterialSize();
+	FShader *StartCompile(const char *ShaderName, const char *ShaderPath, const char *LightModePath, const char *shaderdefines, bool usediscard, EPassType passType);
 	FShader *CompileMaterialShader(unsigned int eff);
 	FShader *CompileEffectShader(int effect);
 
@@ -347,6 +365,8 @@ public:
 	FShaderCollection(EPassType passType, bool modelShadows = false);
 	~FShaderCollection();
 	FShader *Compile(const char *ShaderName, const char *ShaderPath, const char *LightModePath, const char *shaderdefines, bool usediscard, EPassType passType);
+	void QueueMaterialShader(unsigned int eff);
+	void FinishQueuedShaders();
 	int Find(const char *mame);
 	bool CompileNextShader();
 	FShader *BindEffect(int effect);
@@ -359,6 +379,10 @@ public:
 			if (mMaterialShaders[eff] == NULL)
 			{
 				CompileMaterialShader(eff);
+			}
+			else if (mMaterialShaders[eff]->IsPending())
+			{
+				FinishQueuedShaders();
 			}
 			return mMaterialShaders[eff];
 		}

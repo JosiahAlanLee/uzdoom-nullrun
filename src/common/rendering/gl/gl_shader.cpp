@@ -43,8 +43,31 @@
 
 EXTERN_CVAR(Bool, r_skipmats)
 
+#if defined(_WIN32)
+extern "C" void* zd_wglGetProcAddress(const char* name);
+static void* GetGLProcAddress(const char* name) { return zd_wglGetProcAddress(name); }
+#elif defined(__APPLE__)
+static void* GetGLProcAddress(const char* name) { return nullptr; }
+#else
+extern "C" void* SDL_GL_GetProcAddress(const char* proc);
+static void* GetGLProcAddress(const char* name) { return SDL_GL_GetProcAddress(name); }
+#endif
+
 namespace OpenGLRenderer
 {
+
+static void EnableParallelShaderCompile()
+{
+	static bool initialized = false;
+	if (initialized) return;
+	initialized = true;
+	typedef void (APIENTRY *PFNGLMAXSHADERCOMPILERTHREADSKHRPROC)(GLuint count);
+	auto pMaxThreads = reinterpret_cast<PFNGLMAXSHADERCOMPILERTHREADSKHRPROC>(GetGLProcAddress("glMaxShaderCompilerThreadsKHR"));
+	if (!pMaxThreads)
+		pMaxThreads = reinterpret_cast<PFNGLMAXSHADERCOMPILERTHREADSKHRPROC>(GetGLProcAddress("glMaxShaderCompilerThreadsARB"));
+	if (pMaxThreads)
+		pMaxThreads(0xFFFFFFFFu);
+}
 
 struct ProgramBinary
 {
@@ -309,9 +332,8 @@ FString ProcessShaderError(const char * shaderError, TArray<FString> &filenames_
 	return err;
 }
 
-bool FShader::Load(const char * name, const char * vert_prog_lump, const char * frag_prog_lump, const char * proc_prog_lump, const char * light_fragprog, const char * defines)
+bool FShader::StartLoad(const char * name, const char * vert_prog_lump, const char * frag_prog_lump, const char * proc_prog_lump, const char * light_fragprog, const char * defines)
 {
-	FString error;
 
 	FString i_data = R"(
 		// these settings are actually pointless but there seem to be some old ATI drivers that fail to compile the shader without setting the precision here.
@@ -687,51 +709,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 		glShaderSource(hVertProg, 1, &vp_ptr, &vp_size);
 		glShaderSource(hFragProg, 1, &fp_ptr, &fp_size);
 
-		GLint status = 0;
-
-		bool errored = false;
-
 		glCompileShader(hVertProg);
 		glCompileShader(hFragProg);
-
-		if (glGetShaderiv(hVertProg, GL_COMPILE_STATUS, &status); status == GL_FALSE)
-		{
-			TArray<char> buffer;
-			GLint info_log_length = 1;
-			glGetShaderiv(hVertProg, GL_INFO_LOG_LENGTH, &info_log_length);
-			buffer.Resize(info_log_length + 1);
-
-			glGetShaderInfoLog(hVertProg, info_log_length + 1, NULL, buffer.Data());
-			if (*buffer.Data())
-			{
-				//error << "Vertex shader:\n" << buffer.Data() << "\n";
-				error << "Vertex shader:\n" << ProcessShaderError(buffer.Data(), filenames_for_error) << "\n";
-			}
-
-			errored = true;
-		}
-
-		if (glGetShaderiv(hFragProg, GL_COMPILE_STATUS, &status); status == GL_FALSE)
-		{
-			TArray<char> buffer;
-			GLint info_log_length = 1;
-			glGetShaderiv(hFragProg, GL_INFO_LOG_LENGTH, &info_log_length);
-			buffer.Resize(info_log_length + 1);
-
-			glGetShaderInfoLog(hFragProg, info_log_length + 1, NULL, buffer.Data());
-			if (*buffer.Data())
-			{
-				error << "Fragment shader:\n" << ProcessShaderError(buffer.Data(), filenames_for_error) << "\n";
-			}
-
-			errored = true;
-		}
-
-		if(errored)
-		{
-			// only print message if there's an error.
-			I_Error("Errors Compiliong Shader '%s':\n%s\n", name, error.GetChars());
-		}
 
 		glAttachShader(hShader, hVertProg);
 		glAttachShader(hShader, hFragProg);
@@ -739,21 +718,80 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 			glProgramParameteri(hShader, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
 
 		glLinkProgram(hShader);
+	}
+	else
+	{
+		hVertProg = 0;
+		hFragProg = 0;
+	}
 
-		if (glGetProgramiv(hShader, GL_LINK_STATUS, &status); status == GL_FALSE)
+	mPending = new PendingLoadState();
+	mPending->name = name;
+	mPending->vp_comb = std::move(vp_comb);
+	mPending->fp_comb = std::move(fp_comb);
+	mPending->filenames_for_error = std::move(filenames_for_error);
+	mPending->linkedFromBinary = linked;
+	mPending->lightbuffertype = lightbuffertype;
+	return true;
+}
+
+bool FShader::FinishLoad()
+{
+	if (!mPending)
+		return hShader != 0;
+
+	PendingLoadState *pending = mPending;
+	mPending = nullptr;
+	bool lightbuffertype = pending->lightbuffertype;
+
+	if (!pending->linkedFromBinary)
+	{
+		GLint status = 0;
+		glGetProgramiv(hShader, GL_LINK_STATUS, &status);
+		if (status == GL_FALSE)
 		{
+			FString error;
+			bool errored = false;
+			if (glGetShaderiv(hVertProg, GL_COMPILE_STATUS, &status); status == GL_FALSE)
+			{
+				TArray<char> buffer;
+				GLint info_log_length = 1;
+				glGetShaderiv(hVertProg, GL_INFO_LOG_LENGTH, &info_log_length);
+				buffer.Resize(info_log_length + 1);
+				glGetShaderInfoLog(hVertProg, info_log_length + 1, NULL, buffer.Data());
+				if (*buffer.Data())
+					error << "Vertex shader:\n" << ProcessShaderError(buffer.Data(), pending->filenames_for_error) << "\n";
+				errored = true;
+			}
+			if (glGetShaderiv(hFragProg, GL_COMPILE_STATUS, &status); status == GL_FALSE)
+			{
+				TArray<char> buffer;
+				GLint info_log_length = 1;
+				glGetShaderiv(hFragProg, GL_INFO_LOG_LENGTH, &info_log_length);
+				buffer.Resize(info_log_length + 1);
+				glGetShaderInfoLog(hFragProg, info_log_length + 1, NULL, buffer.Data());
+				if (*buffer.Data())
+					error << "Fragment shader:\n" << ProcessShaderError(buffer.Data(), pending->filenames_for_error) << "\n";
+				errored = true;
+			}
+			if (errored)
+			{
+				FString shaderName = pending->name;
+				delete pending;
+				I_Error("Errors Compiliong Shader '%s':\n%s\n", shaderName.GetChars(), error.GetChars());
+			}
+
 			TArray<char> buffer;
 			GLint info_log_length = 1;
 			glGetProgramiv(hShader, GL_INFO_LOG_LENGTH, &info_log_length);
 			buffer.Resize(info_log_length + 1);
-
 			glGetProgramInfoLog(hShader, info_log_length + 1, NULL, buffer.Data());
 			if (*buffer.Data())
-			{
 				error << "Linking:\n" << buffer.Data() << "\n";
-			}
 
-			I_Error("Errors Linking Shader '%s':\n%s\n", name, error.GetChars());
+			FString shaderName = pending->name;
+			delete pending;
+			I_Error("Errors Linking Shader '%s':\n%s\n", shaderName.GetChars(), error.GetChars());
 		}
 		else if (glProgramBinary && IsShaderCacheActive())
 		{
@@ -761,18 +799,16 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 			glGetProgramiv(hShader, GL_PROGRAM_BINARY_LENGTH, &binaryLength);
 			if (binaryLength > 0)
 			{
+				TArray<uint8_t> binary;
+				uint32_t binaryFormat = 0;
 				binary.Resize(binaryLength);
 				glGetProgramBinary(hShader, binary.Size(), &binaryLength, &binaryFormat, binary.Data());
 				binary.Resize(binaryLength);
-				SaveCachedProgramBinary(vp_comb, fp_comb, binary, binaryFormat);
+				SaveCachedProgramBinary(pending->vp_comb, pending->fp_comb, binary, binaryFormat);
 			}
 		}
 	}
-	else
-	{
-		hVertProg = 0;
-		hFragProg = 0;
-	}
+	delete pending;
 
 	muDesaturation.Init(hShader, "uDesaturationFactor");
 	muFogEnabled.Init(hShader, "uFogEnabled");
@@ -856,6 +892,13 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 	return true;
 }
 
+bool FShader::Load(const char * name, const char * vert_prog_lump, const char * frag_prog_lump, const char * proc_prog_lump, const char * light_fragprog, const char * defines)
+{
+	if (!StartLoad(name, vert_prog_lump, frag_prog_lump, proc_prog_lump, light_fragprog, defines))
+		return false;
+	return FinishLoad();
+}
+
 //==========================================================================
 //
 //
@@ -864,6 +907,7 @@ bool FShader::Load(const char * name, const char * vert_prog_lump, const char * 
 
 FShader::~FShader()
 {
+	if (mPending) delete mPending;
 	glDeleteProgram(hShader);
 	if (hVertProg != 0)
 		glDeleteShader(hVertProg);
@@ -906,7 +950,7 @@ bool FShader::Bind()
 //
 //==========================================================================
 
-FShader *FShaderCollection::Compile (const char *ShaderName, const char *ShaderPath, const char *LightModePath, const char *shaderdefines, bool usediscard, EPassType passType)
+FShader *FShaderCollection::StartCompile(const char *ShaderName, const char *ShaderPath, const char *LightModePath, const char *shaderdefines, bool usediscard, EPassType passType)
 {
 	FString defines;
 	if (shaderdefines) defines += shaderdefines;
@@ -918,7 +962,7 @@ FShader *FShaderCollection::Compile (const char *ShaderName, const char *ShaderP
 	try
 	{
 		shader = new FShader(ShaderName, mModelShadows);
-		if (!shader->Load(ShaderName, "shaders/glsl/main.vp", "shaders/glsl/main.fp", ShaderPath, LightModePath, defines.GetChars()))
+		if (!shader->StartLoad(ShaderName, "shaders/glsl/main.vp", "shaders/glsl/main.fp", ShaderPath, LightModePath, defines.GetChars()))
 		{
 			I_FatalError("Unable to load shader %s\n", ShaderName);
 		}
@@ -932,6 +976,27 @@ FShader *FShaderCollection::Compile (const char *ShaderName, const char *ShaderP
 	return shader;
 }
 
+FShader *FShaderCollection::Compile (const char *ShaderName, const char *ShaderPath, const char *LightModePath, const char *shaderdefines, bool usediscard, EPassType passType)
+{
+	FShader *shader = StartCompile(ShaderName, ShaderPath, LightModePath, shaderdefines, usediscard, passType);
+	if (shader)
+	{
+		try
+		{
+			if (!shader->FinishLoad())
+			{
+				I_FatalError("Unable to load shader %s\n", ShaderName);
+			}
+		}
+		catch(CRecoverableError &err)
+		{
+			delete shader;
+			I_FatalError("Unable to load shader %s:\n%s\n", ShaderName, err.GetMessage());
+		}
+	}
+	return shader;
+}
+
 //==========================================================================
 //
 //
@@ -940,6 +1005,7 @@ FShader *FShaderCollection::Compile (const char *ShaderName, const char *ShaderP
 
 FShaderManager::FShaderManager()
 {
+	EnableParallelShaderCompile();
 	for (int passType = 0; passType < MAX_PASS_TYPES; passType++)
 	{
 		mPassShaders.Push(new FShaderCollection((EPassType)passType, true));
@@ -951,13 +1017,14 @@ bool FShaderManager::CompileNextShader()
 {
 	if (mBootstrapStep == 0)
 	{
-		mPassShaders[NORMAL_PASS]->Get(SHADER_Default, true);
+		mPassShaders[NORMAL_PASS]->QueueMaterialShader(SHADER_Default);
+		mPassShaders[NORMAL_PASS]->QueueMaterialShader(SHADER_NoTexture);
 		mBootstrapStep = 1;
 		return false;
 	}
 	if (mBootstrapStep == 1)
 	{
-		mPassShaders[NORMAL_PASS]->Get(SHADER_NoTexture, true);
+		mPassShaders[NORMAL_PASS]->FinishQueuedShaders();
 		mBootstrapStep = 2;
 		return true;
 	}
@@ -1007,6 +1074,23 @@ void FShaderManager::EnsureMaterialShader(unsigned int eff, EPassType passType)
 		eff = 0;
 	if (passType < mPassShaders.Size())
 		GetCollection(passType)->Get(eff, true);
+}
+
+void FShaderManager::QueueMaterialShader(unsigned int eff, EPassType passType)
+{
+	if ((r_skipmats && eff >= 3 && eff <= 4))
+		eff = 0;
+	if (passType < mPassShaders.Size())
+		GetCollection(passType)->QueueMaterialShader(eff);
+}
+
+void FShaderManager::FinishQueuedShaders()
+{
+	for (auto collection : mPassShaders)
+	{
+		if (collection)
+			collection->FinishQueuedShaders();
+	}
 }
 
 FShader *FShaderManager::BindEffect(int effect, EPassType passType)
@@ -1065,13 +1149,61 @@ void FShaderCollection::EnsureMaterialSize()
 	}
 }
 
+void FShaderCollection::QueueMaterialShader(unsigned int eff)
+{
+	EnsureMaterialSize();
+	if (eff >= mMaterialShaders.Size() || mMaterialShaders[eff] != nullptr)
+		return;
+
+	FShader *shc = nullptr;
+	if (eff < FIRST_USER_SHADER)
+	{
+		shc = StartCompile(defaultshaders[eff].ShaderName, defaultshaders[eff].gettexelfunc, defaultshaders[eff].lightfunc, defaultshaders[eff].Defines, true, mPassType);
+	}
+	else
+	{
+		unsigned int i = eff - FIRST_USER_SHADER;
+		FString name = ExtractFileBase(usershaders[i].shader.GetChars());
+		FString defines = defaultshaders[usershaders[i].shaderType].Defines + usershaders[i].defines;
+		shc = StartCompile(name.GetChars(), usershaders[i].shader.GetChars(), defaultshaders[usershaders[i].shaderType].lightfunc, defines.GetChars(), true, mPassType);
+	}
+	mMaterialShaders[eff] = shc;
+	mHasPending = true;
+}
+
+void FShaderCollection::FinishQueuedShaders()
+{
+	if (!mHasPending)
+		return;
+	mHasPending = false;
+	for (unsigned int i = 0; i < mMaterialShaders.Size(); i++)
+	{
+		if (mMaterialShaders[i] != nullptr && mMaterialShaders[i]->IsPending())
+		{
+			try
+			{
+				mMaterialShaders[i]->FinishLoad();
+			}
+			catch (CRecoverableError &err)
+			{
+				I_FatalError("Unable to load shader:\n%s\n", err.GetMessage());
+			}
+		}
+	}
+	FlushShaderCache();
+}
+
 FShader *FShaderCollection::CompileMaterialShader(unsigned int eff)
 {
 	EnsureMaterialSize();
 	if (eff >= mMaterialShaders.Size())
 		return nullptr;
 	if (mMaterialShaders[eff] != nullptr)
+	{
+		if (mMaterialShaders[eff]->IsPending())
+			FinishQueuedShaders();
 		return mMaterialShaders[eff];
+	}
 
 	FShader *shc = nullptr;
 	if (eff < FIRST_USER_SHADER)

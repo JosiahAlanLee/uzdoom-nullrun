@@ -322,8 +322,8 @@ void OpenGLFrameBuffer::StartPrecaching()
 	if (GLRenderer != nullptr && GLRenderer->mShaderManager != nullptr)
 	{
 		EPassType pass = gl_ssao ? GBUFFER_PASS : NORMAL_PASS;
-		GLRenderer->mShaderManager->EnsureMaterialShader(SHADER_Default, pass);
-		GLRenderer->mShaderManager->EnsureMaterialShader(SHADER_NoTexture, pass);
+		GLRenderer->mShaderManager->QueueMaterialShader(SHADER_Default, pass);
+		GLRenderer->mShaderManager->QueueMaterialShader(SHADER_NoTexture, pass);
 	}
 }
 
@@ -334,9 +334,9 @@ void OpenGLFrameBuffer::PrecacheMaterial(FMaterial *mat, int translation)
 	if (GLRenderer != nullptr && GLRenderer->mShaderManager != nullptr)
 	{
 		EPassType pass = gl_ssao ? GBUFFER_PASS : NORMAL_PASS;
-		GLRenderer->mShaderManager->EnsureMaterialShader(mat->GetShaderIndex(), pass);
+		GLRenderer->mShaderManager->QueueMaterialShader(mat->GetShaderIndex(), pass);
 		if (hw_postprocess.water.Enabled() && pass != NORMAL_PASS)
-			GLRenderer->mShaderManager->EnsureMaterialShader(mat->GetShaderIndex(), NORMAL_PASS);
+			GLRenderer->mShaderManager->QueueMaterialShader(mat->GetShaderIndex(), NORMAL_PASS);
 	}
 
 	int numLayers = mat->NumLayers();
@@ -538,6 +538,8 @@ void OpenGLFrameBuffer::SetSaveBuffers(bool yes)
 
 void OpenGLFrameBuffer::BeginFrame()
 {
+	if (GLRenderer != nullptr && GLRenderer->mShaderManager != nullptr)
+		GLRenderer->mShaderManager->FinishQueuedShaders();
 	if (SimTextures::Enabled) UpdateSimulationTextures();
 	SetViewportRects(nullptr);
 	mViewpoints->Clear();
