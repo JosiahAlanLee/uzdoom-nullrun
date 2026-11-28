@@ -20,6 +20,7 @@ namespace {
  std::atomic<SoundStream*> observed{nullptr};
  std::atomic<float> section{0},intensity{1},menace{0},room{0},seed{20261107.f};
  std::atomic<float> gain{1};
+ int current=-1;
  std::atomic<bool> fed{false};
  std::atomic<unsigned long long> calls{0},frames{0},cpuNs{0},wallMaxNs{0},late{0},underruns{0};
  unsigned long long CpuTime(){
@@ -40,19 +41,23 @@ namespace {
  }
  void Stats(){double seconds=frames.load()/48000.;Printf(static_cast<PrintFlag>(PRINT_LOG|PRINT_NONOTIFY),"NR_HEAVY_STATS seconds=%.3f calls=%llu cpu_percent=%.6f max_ms=%.6f late=%llu underruns=%llu\n",seconds,calls.load(),seconds?cpuNs.load()/1e7/seconds:0.,wallMaxNs.load()/1e6,late.load(),underruns.load());}
 }
+// Score bank: which compiled score plays (0 bhairav, 1 todi). Changing it restarts the stream with the other score.
+CVAR(Int,nr_score,0,0)
 namespace NRHeavy {
  bool Requested(){auto c=FindCVar("nr_music_mode",nullptr);return fed.load()&&c&&c->GetGenericRep(CVAR_Int).Int==2;}
  void Pause(bool on){if(paused==on)return;paused=on;if(stream)stream->SetPaused(on);}
  void Shutdown(){failed=false;observed.store(nullptr);if(stream){S_StopCustomStream(stream);stream=nullptr;Stats();}dsp.reset();}
  void Update(){
   if(!Requested()||!MusicEnabled()){if(stream||failed)Shutdown();return;}
+  const int want=std::clamp(int(nr_score),0,NR_SCORE_COUNT-1);
+  if(stream&&want!=current)Shutdown();
   if(stream){stream->SetVolume(.68f*gain.load());return;}if(failed)return;
-  const bool keepPaused=paused;S_StopMusic(true);paused=keepPaused;dsp=std::make_unique<NRHeavyDSP>(48000);if(!dsp->Ready()){dsp.reset();return;}
+  const bool keepPaused=paused;S_StopMusic(true);paused=keepPaused;current=want;dsp=std::make_unique<NRHeavyDSP>(48000,want);if(!dsp->Ready()){dsp.reset();return;}
   calls=0;frames=0;cpuNs=0;wallMaxNs=0;late=0;underruns=0;
   stream=S_CreateCustomStream(16384,48000,2,MusicSamplesFloat,Fill,nullptr);
   observed.store(stream);if(stream)stream->SetPaused(paused);
   if(!stream){dsp.reset();failed=true;}
-  Printf(static_cast<PrintFlag>(PRINT_LOG|PRINT_NONOTIFY),"NR_HEAVY_START ok=%d rate=48000 mode=2\n",stream!=nullptr);
+  Printf(static_cast<PrintFlag>(PRINT_LOG|PRINT_NONOTIFY),"NR_HEAVY_START ok=%d rate=48000 mode=2 score=%d name=%s\n",stream!=nullptr,current,NRScoreName(current));
  }
  void Underrun(SoundStream* s){if(observed.load()==s)underruns.fetch_add(1);}
 }
@@ -63,6 +68,6 @@ DEFINE_ACTION_FUNCTION_NATIVE0(_NRHeavy,SetInputs,nullptr){
 CCMD(nr_heavy_stats){Stats();}
 
 DEFINE_ACTION_FUNCTION_NATIVE0(_NRHeavy,SetGain,nullptr){PARAM_PROLOGUE;PARAM_FLOAT(g);gain.store(std::clamp(float(g),0.f,1.f));return 0;}
-DEFINE_ACTION_FUNCTION_NATIVE0(_NRHeavy,GetBeat,nullptr){PARAM_PROLOGUE;double beat=stream?stream->GetPlayPosition().samplesplayed/24000.:0;ACTION_RETURN_FLOAT(beat);}
+DEFINE_ACTION_FUNCTION_NATIVE0(_NRHeavy,GetBeat,nullptr){PARAM_PROLOGUE;double beat=stream?stream->GetPlayPosition().samplesplayed*NRScoreBPM(current)/(60.*48000.):0;ACTION_RETURN_FLOAT(beat);}
 
 DEFINE_ACTION_FUNCTION_NATIVE0(_NRHeavy,IsPlaying,nullptr){PARAM_PROLOGUE;ACTION_RETURN_BOOL(stream!=nullptr&&!paused&&NRHeavy::Requested()&&MusicEnabled());}

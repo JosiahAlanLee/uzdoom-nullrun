@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "Heavy_nr_score.h"
+#include "HvHeavy.h"
 struct NRScoreInputs { float section=0, intensity=1, menace=0, room=0, seed=20261107; };
+// Score bank: index = cvar nr_score. All scores share the five receivers (same names, so the same hashes).
+enum { NR_SCORE_COUNT=25 };
+const char* NRScoreName(int score);
+double NRScoreBPM(int score);
 class NRHeavyDSP {
  HeavyContextInterface* context=nullptr;
  NRScoreInputs previous{};
  bool first=true;
+ float gain=1;
 public:
- explicit NRHeavyDSP(double rate);
+ explicit NRHeavyDSP(double rate,int score=0);
  ~NRHeavyDSP();
  NRHeavyDSP(const NRHeavyDSP&)=delete;
  NRHeavyDSP& operator=(const NRHeavyDSP&)=delete;
