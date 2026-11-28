@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // GL world coordinates (X,Z,Y). Must match modelshadow.vp exactly.
+// MODEL_SHADOW_FACE / _NEAR / _FAR are defined by gl_shader.cpp from the atlas size and bias cvars.
+#ifndef MODEL_SHADOW_FACE
+#define MODEL_SHADOW_FACE 256.0
+#define MODEL_SHADOW_NEAR 0.5
+#define MODEL_SHADOW_FAR 2.0
+#endif
+const int MODEL_SHADOW_FACE_I=int(MODEL_SHADOW_FACE);
 void modelCubeProject(vec3 d,out int face,out vec2 uv)
 {
     vec3 a=abs(d),q;
@@ -28,7 +35,7 @@ vec3 modelCubeRay(vec2 uv,int face)
 float modelRadialDepth(sampler2D atlas,vec3 d,int slot)
 {
     int face;vec2 uv;modelCubeProject(d,face,uv);
-    uv=clamp(uv,vec2(.5/256.0),vec2(1.0-.5/256.0));
+    uv=clamp(uv,vec2(.5/MODEL_SHADOW_FACE),vec2(1.0-.5/MODEL_SHADOW_FACE));
     return texture(atlas,(uv+vec2(face,slot))/vec2(6,5)).r;
 }
 float sampleModelShadow(sampler2D atlas,vec3 d,int slot,int tileMask)
@@ -36,13 +43,13 @@ float sampleModelShadow(sampler2D atlas,vec3 d,int slot,int tileMask)
     float distance=length(d);if(distance<.25)return 1.0;
     int face;vec2 uv;modelCubeProject(d,face,uv);
     if((tileMask&(1<<(slot*6+face)))==0)return 1.0;
-    vec2 p=uv*256.0-.5,base=floor(p),f=fract(p);
+    vec2 p=uv*MODEL_SHADOW_FACE-.5,base=floor(p),f=fract(p);
     float lit=0.0;
-    if(base.x>=1.0&&base.x<=253.0&&base.y>=1.0&&base.y<=253.0){
-        ivec2 ib=ivec2(base)+ivec2(face*256,slot*256);
+    if(base.x>=1.0&&base.x<=MODEL_SHADOW_FACE-3.0&&base.y>=1.0&&base.y<=MODEL_SHADOW_FACE-3.0){
+        ivec2 ib=ivec2(base)+ivec2(face,slot)*MODEL_SHADOW_FACE_I;
         float wx[4]=float[4](.25-.25*f.x,.5-.25*f.x,.25+.25*f.x,.25*f.x);
         float wy[4]=float[4](.25-.25*f.y,.5-.25*f.y,.25+.25*f.y,.25*f.y);
-        float farEdge=distance-2.0,nearEdge=distance-.5;
+        float farEdge=distance-MODEL_SHADOW_FAR,nearEdge=distance-MODEL_SHADOW_NEAR;
         for(int y=-1;y<=2;++y){
             float row=0.0;
             for(int x=-1;x<=2;++x){
@@ -59,9 +66,9 @@ float sampleModelShadow(sampler2D atlas,vec3 d,int slot,int tileMask)
     for(int y=-1;y<=2;++y)for(int x=-1;x<=2;++x){
         vec2 k=vec2(x,y);
         vec2 weight=max(vec2(0.0),vec2(.5)-abs(k-f)*.25);
-        vec3 tap=modelCubeRay((base+k+.5)/256.0,face);
+        vec3 tap=modelCubeRay((base+k+.5)/MODEL_SHADOW_FACE,face);
         float depth=modelRadialDepth(atlas,tap,slot);
-        lit+=weight.x*weight.y*smoothstep(distance-2.0,distance-.5,depth);
+        lit+=weight.x*weight.y*smoothstep(distance-MODEL_SHADOW_FAR,distance-MODEL_SHADOW_NEAR,depth);
     }
     return clamp(lit,0.0,1.0);
 }

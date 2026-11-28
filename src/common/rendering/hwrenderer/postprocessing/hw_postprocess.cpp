@@ -33,6 +33,10 @@
 
 #include "stats.h"
 
+// Defined with the OpenGL model shadow atlas (gl_modelshadow.cpp).
+int ModelShadowFaceSize();
+float ModelShadowBias();
+
 Postprocess hw_postprocess;
 
 PPResource *PPResource::First = nullptr;
@@ -1086,6 +1090,7 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 	if (Desc->FogLayer)
 	{
 		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D FogModelShadowMap;\n", DepthTextureBinding + 2);
+		uniformTextures.AppendFormat("#define MODEL_SHADOW_FACE %d.0\n#define MODEL_SHADOW_NEAR %.4f\n#define MODEL_SHADOW_FAR %.4f\n", ModelShadowFaceSize(), ModelShadowBias(), ModelShadowBias() * 4.f);
 		uniformTextures += GetStringFromLump(fileSystem.CheckNumForFullName("shaders/glsl/modelshadow_sample.glsl"));
 		uniformTextures += R"(
 float FogModelVisibility(vec3 doomPosition, int lightSlot) {

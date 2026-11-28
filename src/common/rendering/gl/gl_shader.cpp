@@ -539,6 +539,7 @@ bool FShader::StartLoad(const char * name, const char * vert_prog_lump, const ch
 	if (mHasModelShadows)
 	{
 		fp_comb << "uniform int ModelShadowEnabled;\nuniform sampler2D ModelShadowAtlas;\nuniform vec4 ModelShadowPositions[5];\nuniform float ModelShadowRows[5];\nuniform float ModelShadowWeights[5];\n";
+		fp_comb.AppendFormat("#define MODEL_SHADOW_FACE %d.0\n#define MODEL_SHADOW_NEAR %.4f\n#define MODEL_SHADOW_FAR %.4f\n", ModelShadowFaceSize(), ModelShadowBias(), ModelShadowBias() * 4.f);
 		fp_comb << GetStringFromLump(fileSystem.CheckNumForFullName("shaders/glsl/modelshadow_sample.glsl"));
 	}
 

@@ -25,11 +25,39 @@ EXTERN_CVAR(Bool, gl_model_dqs)
 CVAR(Bool, gl_light_shadowmap_models_debug, false, 0)
 // Diagnostic ablation: preserve room shadows while isolating the player source.
 CVAR(Bool, gl_playerlamp_modelshadow, true, 0)
+// Atlas face size in texels: 256, 512 or 1024. Read once at startup, since the
+// atlas and every material shader are built around it.
+CVAR(Int, gl_light_shadowmap_models_size, 512, CVAR_ARCHIVE)
+// Depth margin in map units at which a surface stops shadowing itself. Scaled
+// by 256/size, so a finer atlas gets a proportionally tighter margin.
+CVAR(Float, gl_light_shadowmap_models_bias, 0.5f, CVAR_ARCHIVE)
+
+int ModelShadowFaceSize()
+{
+	static int size = 0;
+	if (size == 0)
+	{
+		int v = gl_light_shadowmap_models_size;
+		size = v >= 1024 ? 1024 : v >= 512 ? 512 : 256;
+	}
+	return size;
+}
+
+float ModelShadowBias()
+{
+	static float bias = -1;
+	if (bias < 0)
+	{
+		float v = gl_light_shadowmap_models_bias;
+		bias = (v < .05f ? .05f : v > 4.f ? 4.f : v) * 256.f / ModelShadowFaceSize();
+	}
+	return bias;
+}
 
 CCMD(modelshadowstats)
 {
 	auto &sm = screen->mShadowMap;
-	Printf(PRINT_NONOTIFY, "MODEL_SHADOW ready=%d draws=%d triangles=%d\n", sm.ModelDepthReady, sm.ModelDepthDraws, sm.ModelDepthTriangles);
+	Printf(PRINT_NONOTIFY, "MODEL_SHADOW ready=%d draws=%d triangles=%d face=%d bias=%.3f\n", sm.ModelDepthReady, sm.ModelDepthDraws, sm.ModelDepthTriangles, ModelShadowFaceSize(), ModelShadowBias());
 	for (int i = 0; i < 5; ++i)
 		Printf(PRINT_NONOTIFY, "MODEL_SHADOW light=%d xyz=(%.2f,%.2f,%.2f) radius=%.2f row=%.0f\n", i,
 			sm.FogPositions[i][0], sm.FogPositions[i][1], sm.FogPositions[i][2], sm.FogPositions[i][3], sm.FogColors[i][3]);
@@ -37,7 +65,7 @@ CCMD(modelshadowstats)
 
 namespace OpenGLRenderer
 {
-static constexpr int FaceSize = 256;
+#define FaceSize ModelShadowFaceSize()   // resolved on first use, after the config is read
 
 FGLModelShadowMap::~FGLModelShadowMap()
 {

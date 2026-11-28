@@ -9,6 +9,9 @@ class AActor;
 class IShadowMap;
 class FModelVertexBuffer;
 
+int ModelShadowFaceSize();
+float ModelShadowBias();
+
 namespace OpenGLRenderer
 {
 class FShaderProgram;
