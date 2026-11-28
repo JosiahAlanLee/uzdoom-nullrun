@@ -316,6 +316,9 @@ bool FShader::Load(const char * name, const char * vert_prog_lump_, const char *
 		// dynamic lights
 		uniform ivec4 uLightRange;
 
+		// GL-only model features; other backends retain stock skinning and lighting.
+		#define uModelFeatures 0
+
 		// bone animation
 		uniform int uBoneIndexBase;
 

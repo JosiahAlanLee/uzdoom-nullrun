@@ -1,3 +1,4 @@
+#include "nr_heavy.h"
 /*
 ** i_sound.cpp
 **
@@ -281,6 +282,7 @@ void I_InitSound ()
 
 void I_CloseSound ()
 {
+	NRHeavy::Shutdown();
 	// Free all loaded samples. Beware that the sound engine may already have been deleted.
 	if (soundEngine) soundEngine->UnloadAllSounds();
 

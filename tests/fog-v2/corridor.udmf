@@ -1,0 +1,97 @@
+namespace="ZDoom";
+vertex { x=-128; y=0; }
+vertex { x=-128; y=1024; }
+vertex { x=128; y=1024; }
+vertex { x=128; y=304; }
+vertex { x=128; y=176; }
+vertex { x=128; y=0; }
+vertex { x=384; y=304; }
+vertex { x=384; y=176; }
+vertex { x=-128; y=400; }
+vertex { x=-128; y=424; }
+vertex { x=-106; y=424; }
+vertex { x=-106; y=400; }
+vertex { x=-128; y=640; }
+vertex { x=-128; y=664; }
+vertex { x=-106; y=664; }
+vertex { x=-106; y=640; }
+vertex { x=-128; y=880; }
+vertex { x=-128; y=904; }
+vertex { x=-106; y=904; }
+vertex { x=-106; y=880; }
+vertex { x=150; y=275; }
+vertex { x=154; y=279; }
+vertex { x=204; y=229; }
+vertex { x=200; y=225; }
+sidedef { sector=0; texturemiddle="V2WALL"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="V2WALL"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="V2WALL"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="V2WALL"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="V2WALL"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=1; texturemiddle="-"; texturetop="NRLDOOR"; texturebottom="NRLDOOR"; }
+sidedef { sector=1; texturemiddle="V2WALL"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=1; texturemiddle="V2WALL"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=1; texturemiddle="V2WALL"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=2; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=0; texturemiddle="-"; texturetop="V2WALL"; texturebottom="V2WALL"; }
+sidedef { sector=3; texturemiddle="-"; texturetop="NRLDOOR"; texturebottom="NRLDOOR"; }
+sidedef { sector=1; texturemiddle="-"; texturetop="NRLDOOR"; texturebottom="NRLDOOR"; }
+sidedef { sector=3; texturemiddle="-"; texturetop="NRLDOOR"; texturebottom="NRLDOOR"; }
+sidedef { sector=1; texturemiddle="-"; texturetop="NRLDOOR"; texturebottom="NRLDOOR"; }
+sidedef { sector=3; texturemiddle="-"; texturetop="NRLDOOR"; texturebottom="NRLDOOR"; }
+sidedef { sector=1; texturemiddle="-"; texturetop="NRLDOOR"; texturebottom="NRLDOOR"; }
+sidedef { sector=3; texturemiddle="-"; texturetop="NRLDOOR"; texturebottom="NRLDOOR"; }
+sidedef { sector=1; texturemiddle="-"; texturetop="NRLDOOR"; texturebottom="NRLDOOR"; }
+linedef { v1=0; v2=1; sidefront=0; blocking=true; }
+linedef { v1=1; v2=2; sidefront=1; blocking=true; }
+linedef { v1=2; v2=3; sidefront=2; blocking=true; }
+linedef { v1=3; v2=4; sidefront=3; sideback=6; twosided=true; }
+linedef { v1=4; v2=5; sidefront=4; blocking=true; }
+linedef { v1=5; v2=0; sidefront=5; blocking=true; }
+linedef { v1=3; v2=6; sidefront=7; blocking=true; }
+linedef { v1=6; v2=7; sidefront=8; blocking=true; }
+linedef { v1=7; v2=4; sidefront=9; blocking=true; }
+linedef { v1=8; v2=9; sidefront=10; sideback=11; twosided=true; }
+linedef { v1=9; v2=10; sidefront=12; sideback=13; twosided=true; }
+linedef { v1=10; v2=11; sidefront=14; sideback=15; twosided=true; }
+linedef { v1=11; v2=8; sidefront=16; sideback=17; twosided=true; }
+linedef { v1=12; v2=13; sidefront=18; sideback=19; twosided=true; }
+linedef { v1=13; v2=14; sidefront=20; sideback=21; twosided=true; }
+linedef { v1=14; v2=15; sidefront=22; sideback=23; twosided=true; }
+linedef { v1=15; v2=12; sidefront=24; sideback=25; twosided=true; }
+linedef { v1=16; v2=17; sidefront=26; sideback=27; twosided=true; }
+linedef { v1=17; v2=18; sidefront=28; sideback=29; twosided=true; }
+linedef { v1=18; v2=19; sidefront=30; sideback=31; twosided=true; }
+linedef { v1=19; v2=16; sidefront=32; sideback=33; twosided=true; }
+linedef { v1=20; v2=21; sidefront=34; sideback=35; twosided=true; }
+linedef { v1=21; v2=22; sidefront=36; sideback=37; twosided=true; }
+linedef { v1=22; v2=23; sidefront=38; sideback=39; twosided=true; }
+linedef { v1=23; v2=20; sidefront=40; sideback=41; twosided=true; }
+sector { heightfloor=0; heightceiling=192; texturefloor="NRFCON1"; textureceiling="NRWPLS1"; lightlevel=126; }
+sector { heightfloor=0; heightceiling=144; texturefloor="NRFCON1"; textureceiling="F_SKY1"; lightlevel=255; lightcolor=13819898; }
+sector { heightfloor=192; heightceiling=192; texturefloor="NRWPLS1"; textureceiling="NRWPLS1"; lightlevel=90; }
+sector { heightfloor=144; heightceiling=144; texturefloor="NRLDOOR"; textureceiling="NRLDOOR"; lightlevel=210; lightcolor=13819898; }
+thing { x=-24; y=48; type=1; angle=86; skill1=true; skill2=true; skill3=true; skill4=true; skill5=true; single=true; }

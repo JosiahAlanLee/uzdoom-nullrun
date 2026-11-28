@@ -39,6 +39,7 @@ class BoneBuffer
 	unsigned int mBufferSize;
 	unsigned int mByteSize;
 	unsigned int mMaxUploadSize;
+	unsigned int mClearCount = 0;
 
 public:
 	BoneBuffer(int pipelineNbr = 1);
@@ -54,6 +55,7 @@ public:
 
 	// Only for GLES to determin how much data is in the buffer
 	int GetCurrentIndex() { return mIndex; };
+	unsigned int GetClearCount() const { return mClearCount; }
 
 	// OpenGL needs the buffer to mess around with the binding.
 	IDataBuffer* GetBuffer() const

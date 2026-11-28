@@ -28,6 +28,7 @@
 ** Pending weapon.
 */
 
+#include "nr_bus.h"
 #include "a_keys.h"
 #include "a_morph.h"
 #include "actorinlines.h" // IWYU pragma: keep
@@ -1628,6 +1629,7 @@ FSerializer& FSafePosition::Serialize(FSerializer& arc, const char* name)
 
 void P_PlayerThink (player_t *player)
 {
+	NR_OSC_Room(player);
 	usercmd_t *cmd = &player->cmd;
 
 	if (player->mo == NULL)

@@ -58,90 +58,42 @@ ShaderIncludeResult VkShaderManager::OnInclude(FString headerName, FString inclu
 
 bool VkShaderManager::CompileNextShader()
 {
-	const char *mainvp = "shaders/glsl/main.vp";
-	const char *mainfp = "shaders/glsl/main.fp";
-	int i = compileIndex;
-
 	if (compileState == 0)
 	{
-		// regular material shaders
-
-		VkShaderProgram prog;
-		prog.vert = LoadVertShader(defaultshaders[i].ShaderName, mainvp, defaultshaders[i].Defines);
-		prog.frag = LoadFragShader(defaultshaders[i].ShaderName, mainfp, defaultshaders[i].gettexelfunc, defaultshaders[i].lightfunc, defaultshaders[i].Defines, true, compilePass == GBUFFER_PASS);
-		mMaterialShaders[compilePass].push_back(std::move(prog));
-
+		Get(compileIndex, true, NORMAL_PASS);
+		if (compileIndex < SHADER_NoTexture)
+			Get(compileIndex, false, NORMAL_PASS);
 		compileIndex++;
-		if (defaultshaders[compileIndex].ShaderName == nullptr)
+		if (compileIndex >= 4)
 		{
 			compileIndex = 0;
-			compileState++;
+			compileState = 1;
 		}
+		return false;
 	}
-	else if (compileState == 1)
+	if (compileState == 1)
 	{
-		// NAT material shaders
-
-		VkShaderProgram natprog;
-		natprog.vert = LoadVertShader(defaultshaders[i].ShaderName, mainvp, defaultshaders[i].Defines);
-		natprog.frag = LoadFragShader(defaultshaders[i].ShaderName, mainfp, defaultshaders[i].gettexelfunc, defaultshaders[i].lightfunc, defaultshaders[i].Defines, false, compilePass == GBUFFER_PASS);
-		mMaterialShadersNAT[compilePass].push_back(std::move(natprog));
-
-		compileIndex++;
-		if (compileIndex == SHADER_NoTexture)
-		{
-			compileIndex = 0;
-			compileState++;
-			if (usershaders.Size() == 0) compileState++;
-		}
-	}
-	else if (compileState == 2)
-	{
-		// user shaders
-
-		const FString& name = ExtractFileBase(usershaders[i].shader.GetChars());
-		FString defines = defaultshaders[usershaders[i].shaderType].Defines + usershaders[i].defines;
-
-		VkShaderProgram prog;
-		prog.vert = LoadVertShader(name, mainvp, defines.GetChars());
-		prog.frag = LoadFragShader(name, mainfp, usershaders[i].shader.GetChars(), defaultshaders[usershaders[i].shaderType].lightfunc, defines.GetChars(), true, compilePass == GBUFFER_PASS);
-		mMaterialShaders[compilePass].push_back(std::move(prog));
-
-		compileIndex++;
-		if (compileIndex >= (int)usershaders.Size())
-		{
-			compileIndex = 0;
-			compileState++;
-		}
-	}
-	else if (compileState == 3)
-	{
-		// Effect shaders
-
-		VkShaderProgram prog;
-		prog.vert = LoadVertShader(effectshaders[i].ShaderName, effectshaders[i].vp, effectshaders[i].defines);
-		prog.frag = LoadFragShader(effectshaders[i].ShaderName, effectshaders[i].fp1, effectshaders[i].fp2, effectshaders[i].fp3, effectshaders[i].defines, true, compilePass == GBUFFER_PASS);
-		mEffectShaders[compilePass].push_back(std::move(prog));
-
+		GetEffect(compileIndex, NORMAL_PASS);
 		compileIndex++;
 		if (compileIndex >= MAX_EFFECTS)
 		{
-			compileIndex = 0;
-			compilePass++;
-			if (compilePass == MAX_PASS_TYPES)
-			{
-				compileIndex = -1; // we're done.
-				return true;
-			}
-			compileState = 0;
+			compileIndex = -1;
+			compileState = 2;
+			return true;
 		}
+		return false;
 	}
-	return false;
+	return true;
 }
 
 VkShaderManager::VkShaderManager(VulkanRenderDevice* fb) : fb(fb)
 {
-	//CompileNextShader();
+	for (int p = 0; p < MAX_PASS_TYPES; ++p)
+	{
+		mMaterialShaders[p].resize(FIRST_USER_SHADER + usershaders.Size());
+		mMaterialShadersNAT[p].resize(SHADER_NoTexture);
+		mEffectShaders[p].resize(MAX_EFFECTS);
+	}
 }
 
 VkShaderManager::~VkShaderManager()
@@ -156,25 +108,53 @@ void VkShaderManager::Deinit()
 
 VkShaderProgram *VkShaderManager::GetEffect(int effect, EPassType passType)
 {
-	if (compileIndex == -1 && effect >= 0 && effect < MAX_EFFECTS && mEffectShaders[passType][effect].frag)
+	if (effect >= 0 && effect < MAX_EFFECTS)
 	{
-		return &mEffectShaders[passType][effect];
+		auto &prog = mEffectShaders[passType][effect];
+		if (!prog.frag)
+		{
+			prog.vert = LoadVertShader(effectshaders[effect].ShaderName, effectshaders[effect].vp, effectshaders[effect].defines);
+			prog.frag = LoadFragShader(effectshaders[effect].ShaderName, effectshaders[effect].fp1, effectshaders[effect].fp2, effectshaders[effect].fp3, effectshaders[effect].defines, true, passType == GBUFFER_PASS);
+		}
+		return &prog;
 	}
 	return nullptr;
 }
 
 VkShaderProgram *VkShaderManager::Get(unsigned int eff, bool alphateston, EPassType passType)
 {
-	if (compileIndex != -1)
-		return &mMaterialShaders[0][0];
-	// indices 0-2 match the warping modes, 3 no texture, the following are custom
+	const char *mainvp = "shaders/glsl/main.vp";
+	const char *mainfp = "shaders/glsl/main.fp";
 	if (!alphateston && eff < SHADER_NoTexture)
 	{
-		return &mMaterialShadersNAT[passType][eff];	// Non-alphatest shaders are only created for default, warp1+2. The rest won't get used anyway
+		auto &natprog = mMaterialShadersNAT[passType][eff];
+		if (!natprog.frag)
+		{
+			natprog.vert = LoadVertShader(defaultshaders[eff].ShaderName, mainvp, defaultshaders[eff].Defines);
+			natprog.frag = LoadFragShader(defaultshaders[eff].ShaderName, mainfp, defaultshaders[eff].gettexelfunc, defaultshaders[eff].lightfunc, defaultshaders[eff].Defines, false, passType == GBUFFER_PASS);
+		}
+		return &natprog;
 	}
 	else if (eff < (unsigned int)mMaterialShaders[passType].size())
 	{
-		return &mMaterialShaders[passType][eff];
+		auto &prog = mMaterialShaders[passType][eff];
+		if (!prog.frag)
+		{
+			if (eff < FIRST_USER_SHADER)
+			{
+				prog.vert = LoadVertShader(defaultshaders[eff].ShaderName, mainvp, defaultshaders[eff].Defines);
+				prog.frag = LoadFragShader(defaultshaders[eff].ShaderName, mainfp, defaultshaders[eff].gettexelfunc, defaultshaders[eff].lightfunc, defaultshaders[eff].Defines, true, passType == GBUFFER_PASS);
+			}
+			else
+			{
+				unsigned int i = eff - FIRST_USER_SHADER;
+				const FString& name = ExtractFileBase(usershaders[i].shader.GetChars());
+				FString defines = defaultshaders[usershaders[i].shaderType].Defines + usershaders[i].defines;
+				prog.vert = LoadVertShader(name, mainvp, defines.GetChars());
+				prog.frag = LoadFragShader(name, mainfp, usershaders[i].shader.GetChars(), defaultshaders[usershaders[i].shaderType].lightfunc, defines.GetChars(), true, passType == GBUFFER_PASS);
+			}
+		}
+		return &prog;
 	}
 	return nullptr;
 }
@@ -187,13 +167,19 @@ static const char *shaderBindings = R"(
 	layout(set = 0, binding = 2) uniform accelerationStructureEXT TopLevelAS;
 	#endif
 
-	// This must match the HWViewpointUniforms struct
+	#define NR_PLATE_UNIFORMS 1
+		// This must match the HWViewpointUniforms struct
 	layout(set = 1, binding = 0, std140) uniform readonly ViewpointUBO {
 		mat4 ProjectionMatrix;
 		mat4 ViewMatrix;
 		mat4 NormalViewMatrix;
 
 		vec4 uCameraPos;
+		vec4 uNrClock;
+		vec4 uNrClockExt;
+            vec4 uNrPlate;
+            vec4 uNrPlateModes;
+            vec4 uNrEnvironment;
 		vec4 uClipLine;
 
 		float uGlobVis;			// uGlobVis = R_GetGlobVis(r_visibility) / 32.0
@@ -245,7 +231,7 @@ static const char *shaderBindings = R"(
 
 		vec4 uDetailParms;
 		vec4 uNpotEmulation;
-		vec4 padding1, padding2, padding3;
+		vec4 nrPlateRoom, nrPlateTint, padding3;
 	};
 
 	layout(set = 1, binding = 2, std140) uniform readonly StreamUBO {
@@ -298,6 +284,9 @@ static const char *shaderBindings = R"(
 		// Blinn glossiness and specular level
 		vec2 uSpecularMaterial;
 
+		// GL-only model features; other backends retain stock skinning and lighting.
+		#define uModelFeatures 0
+
 		// bone animation
 		int uBoneIndexBase;
 
@@ -337,6 +326,8 @@ static const char *shaderBindings = R"(
 	#define uDesaturationFactor data[uDataIndex].uDesaturationFactor
 	#define uInterpolationFactor data[uDataIndex].uInterpolationFactor
 	#define timer data[uDataIndex].timer
+    #define nrPlateRoom data[uDataIndex].nrPlateRoom
+    #define nrPlateTint data[uDataIndex].nrPlateTint
 	#define useVertexData data[uDataIndex].useVertexData
 	#define uVertexColor data[uDataIndex].uVertexColor
 	#define uVertexNormal data[uDataIndex].uVertexNormal

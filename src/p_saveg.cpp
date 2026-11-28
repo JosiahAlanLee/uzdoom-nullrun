@@ -1,3 +1,4 @@
+#include "r_data/simtexture.h"
 /*
 ** p_saveg.cpp
 **
@@ -1024,6 +1025,7 @@ void FLevelLocals::Serialize(FSerializer &arc, bool hubload)
 	SerializeSubsectors(arc, "subsectors");
 	StatusBar->SerializeMessages(arc);
 	canvasTextureInfo.Serialize(arc);
+	SimTextures::Serialize(arc, this);
 	SerializePlayers(arc, hubload);
 	SerializeSounds(arc);
 	arc("sndseqlisthead", SequenceListHead);

@@ -1,3 +1,4 @@
+#include "nr_heavy.h"
 /*
 ** music.cpp
 **
@@ -310,6 +311,7 @@ static bool S_StartMusicPlaying(ZMusic_MusicStream song, bool loop, float rel_vo
 
 void S_PauseMusic ()
 {
+	NRHeavy::Pause(true);
 	if (mus_playing.handle && !MusicPaused)
 	{
 		ZMusic_Pause(mus_playing.handle);
@@ -327,6 +329,7 @@ void S_PauseMusic ()
 
 void S_ResumeMusic ()
 {
+	NRHeavy::Pause(false);
 	if (mus_playing.handle && MusicPaused)
 	{
 		ZMusic_Resume(mus_playing.handle);
@@ -343,6 +346,7 @@ void S_ResumeMusic ()
 
 void S_UpdateMusic ()
 {
+	NRHeavy::Update();
 	if (mus_playing.handle != nullptr)
 	{
 		ZMusic_Update(mus_playing.handle);
@@ -679,6 +683,7 @@ static void CheckReplayGain(const char *musicname, EMidiDevice playertype, const
 
 bool S_ChangeMusic(const char* musicname, int order, bool looping, bool force)
 {
+	if (NRHeavy::Requested() && MusicEnabled()) return true;
 	if (!MusicEnabled()) return false;	// skip the entire procedure if music is globally disabled.
 
 	if (!force && PlayList.GetNumSongs())

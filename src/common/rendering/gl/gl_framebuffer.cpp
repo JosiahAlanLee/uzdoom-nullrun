@@ -1,3 +1,5 @@
+#include "gl_simtexture.h"
+#include "r_data/simtexture.h"
 /*
 ** gl_framebuffer.cpp
 **
@@ -30,6 +32,9 @@
 #include "gl_interface.h"
 #include "gl_framebuffer.h"
 #include "gl_renderer.h"
+#include "gl_modelshadow.h"
+#include "gl_renderstate.h"
+#include "hwrenderer/postprocessing/hw_postprocess.h"
 #include "gl_renderbuffers.h"
 #include "gl_samplers.h"
 #include "hw_clock.h"
@@ -53,6 +58,7 @@
 EXTERN_CVAR (Bool, vid_vsync)
 EXTERN_CVAR(Int, gl_tonemap)
 EXTERN_CVAR(Bool, cl_capfps)
+EXTERN_CVAR(Bool, gl_playerlamp_modelshadow)
 EXTERN_CVAR(Int, gl_pipeline_depth);
 
 void gl_LoadExtensions();
@@ -86,6 +92,7 @@ OpenGLFrameBuffer::OpenGLFrameBuffer(void *hMonitor, bool fullscreen) :
 
 OpenGLFrameBuffer::~OpenGLFrameBuffer()
 {
+	if (SimTextures::Enabled) ReleaseSimulationTextures();
 	PPResource::ResetAll();
 
 	if (mVertexData != nullptr) delete mVertexData;
@@ -310,9 +317,27 @@ IHardwareTexture *OpenGLFrameBuffer::CreateHardwareTexture(int numchannels)
 	return new FHardwareTexture(numchannels);
 }
 
+void OpenGLFrameBuffer::StartPrecaching()
+{
+	if (GLRenderer != nullptr && GLRenderer->mShaderManager != nullptr)
+	{
+		EPassType pass = gl_ssao ? GBUFFER_PASS : NORMAL_PASS;
+		GLRenderer->mShaderManager->QueueMaterialShader(SHADER_Default, pass);
+		GLRenderer->mShaderManager->QueueMaterialShader(SHADER_NoTexture, pass);
+	}
+}
+
 void OpenGLFrameBuffer::PrecacheMaterial(FMaterial *mat, int translation)
 {
 	if (mat->Source()->GetUseType() == ETextureType::SWCanvas) return;
+
+	if (GLRenderer != nullptr && GLRenderer->mShaderManager != nullptr)
+	{
+		EPassType pass = gl_ssao ? GBUFFER_PASS : NORMAL_PASS;
+		GLRenderer->mShaderManager->QueueMaterialShader(mat->GetShaderIndex(), pass);
+		if (hw_postprocess.water.Enabled() && pass != NORMAL_PASS)
+			GLRenderer->mShaderManager->QueueMaterialShader(mat->GetShaderIndex(), NORMAL_PASS);
+	}
 
 	int numLayers = mat->NumLayers();
 	MaterialLayerInfo* layer;
@@ -420,6 +445,33 @@ void OpenGLFrameBuffer::SetSceneRenderTarget(bool useSSAO)
 	GLRenderer->mBuffers->BindSceneFB(useSSAO);
 }
 
+void OpenGLFrameBuffer::ResolveSceneDepth(bool useSSAO)
+{
+	GLPPRenderState renderstate(GLRenderer->mBuffers);
+	hw_postprocess.customShaders.ResolveDepth(&renderstate);
+	// The copy binds an offscreen target and the fullscreen vertex buffer.
+	// Restore the scene target and invalidate cached geometry bindings for HUD draw.
+	SetSceneRenderTarget(useSSAO);
+	gl_RenderState.ResetVertexBuffer();
+}
+
+// Resolve the independent reflected scene before the main eye overwrites it.
+void OpenGLFrameBuffer::CaptureWaterReflection(int width, int height)
+{
+ auto &texture=hw_postprocess.water.Reflection;
+ if (texture.Width!=width || texture.Height!=height)
+  texture={width,height,PixelFormat::Rgba16f};
+ {
+  FGLPostProcessState savedState;
+  glActiveTexture(GL_TEXTURE0);
+  GLRenderer->mBuffers->BlitSceneToTexture();
+  GLPPRenderState state(GLRenderer->mBuffers);
+  state.CopyToTexture(&texture);
+ }
+ SetSceneRenderTarget(false);
+ gl_RenderState.ResetVertexBuffer();
+}
+
 void OpenGLFrameBuffer::UpdateShadowMap()
 {
 	if (mShadowMap.PerformUpdate())
@@ -427,16 +479,30 @@ void OpenGLFrameBuffer::UpdateShadowMap()
 		FGLDebug::PushGroup("ShadowMap");
 
 		FGLPostProcessState savedState;
+		// Build mesh depth first so the polar pass can retain circle casters
+		// for every light except the four that have actual mesh depth.
+		if (screen->mShadowMap.ModelCasters.Size() > 0 || GLRenderer->mModelShadowMap)
+		{
+			if (!GLRenderer->mModelShadowMap) GLRenderer->mModelShadowMap = new FGLModelShadowMap;
+			GLRenderer->mModelShadowMap->Update(screen->mShadowMap);
+		}
 
 		static_cast<GLDataBuffer*>(screen->mShadowMap.mLightList)->BindBase();
 		static_cast<GLDataBuffer*>(screen->mShadowMap.mNodesBuffer)->BindBase();
 		static_cast<GLDataBuffer*>(screen->mShadowMap.mLinesBuffer)->BindBase();
+		if (screen->mShadowMap.ActorCasterCount() > 0)
+			static_cast<GLDataBuffer*>(screen->mShadowMap.mCasterList)->BindBase();
 
 		GLRenderer->mBuffers->BindShadowMapFB();
 
 		GLRenderer->mShadowMapShader->Bind();
 		GLRenderer->mShadowMapShader->Uniforms->ShadowmapQuality = gl_shadowmap_quality;
 		GLRenderer->mShadowMapShader->Uniforms->NodesCount = screen->mShadowMap.NodesCount();
+		GLRenderer->mShadowMapShader->Uniforms->ActorCasterCount = screen->mShadowMap.ActorCasterCount();
+		for (int i = 0; i < 4; ++i)
+			GLRenderer->mShadowMapShader->Uniforms->ModelShadowRows[i] = screen->mShadowMap.ModelDepthReady && screen->mShadowMap.FogPositions[i][3] > 0
+				? screen->mShadowMap.FogColors[i][3] : -1;
+		GLRenderer->mShadowMapShader->Uniforms->PlayerShadowRow = gl_playerlamp_modelshadow && screen->mShadowMap.ModelDepthReady && screen->mShadowMap.FogPositions[4][3] > 0 ? screen->mShadowMap.FogColors[4][3] : -1;
 		GLRenderer->mShadowMapShader->Uniforms.SetData();
 		static_cast<GLDataBuffer*>(GLRenderer->mShadowMapShader->Uniforms.GetBuffer())->BindBase();
 
@@ -472,6 +538,9 @@ void OpenGLFrameBuffer::SetSaveBuffers(bool yes)
 
 void OpenGLFrameBuffer::BeginFrame()
 {
+	if (GLRenderer != nullptr && GLRenderer->mShaderManager != nullptr)
+		GLRenderer->mShaderManager->FinishQueuedShaders();
+	if (SimTextures::Enabled) UpdateSimulationTextures();
 	SetViewportRects(nullptr);
 	mViewpoints->Clear();
 	if (GLRenderer != nullptr)

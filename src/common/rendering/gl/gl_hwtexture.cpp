@@ -1,3 +1,5 @@
+#include "gl_simtexture.h"
+#include "r_data/simtexture.h"
 /*
 ** gl_hwtexture.cpp
 **
@@ -289,6 +291,19 @@ void FHardwareTexture::BindToFrameBuffer(int width, int height)
 
 bool FHardwareTexture::BindOrCreate(FTexture *tex, int texunit, int clampmode, int translation, int flags)
 {
+    if (SimTextures::Enabled)
+    {
+        unsigned handle=BindSimulationTexture(tex);
+        if(handle)
+        {
+            if(texunit) glActiveTexture(GL_TEXTURE0+texunit);
+            glBindTexture(GL_TEXTURE_2D,handle);lastbound[texunit]=handle;
+            if(texunit) glActiveTexture(GL_TEXTURE0);
+            // Output constrains its maximum mip level to zero.
+            GLRenderer->mSamplerManager->Bind(texunit,clampmode,255);
+            return true;
+        }
+    }
 	bool needmipmap = (clampmode <= CLAMP_XY) && !forcenofilter;
 
 	// Bind it to the system.

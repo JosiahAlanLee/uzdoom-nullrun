@@ -1,3 +1,4 @@
+#include "r_data/simtexture.h"
 /*
 ** gl_renderstate.cpp
 **
@@ -29,6 +30,9 @@
 #include "gl_buffers.h"
 #include "hw_clock.h"
 #include "hwrenderer/data/hw_viewpointbuffer.h"
+
+EXTERN_CVAR(Bool, gl_model_dqs)
+EXTERN_CVAR(Bool, gl_model_readability)
 
 namespace OpenGLRenderer
 {
@@ -121,10 +125,19 @@ bool FGLRenderState::ApplyShader()
 	activeShader->muObjectColor.Set(mStreamData.uObjectColor);
 	activeShader->muDynLightColor.Set(&mStreamData.uDynLightColor.X);
 	activeShader->muInterpolationFactor.Set(mStreamData.uInterpolationFactor);
+
+    mStreamData.nrPlateRoom = {0,0,0,0}; mStreamData.nrPlateTint = {0,0,0,0};
+    if (mMaterial.mMaterial && mMaterial.mMaterial->Source()) {
+        const float *p = mMaterial.mMaterial->Source()->GetNrPlate();
+        mStreamData.nrPlateRoom = {p[0],p[1],p[2],p[3]};
+        mStreamData.nrPlateTint = {p[4],0,0,0};
+    }
+
+    activeShader->muNrPlateRoom.Set(&mStreamData.nrPlateRoom.X);
+    activeShader->muNrPlateTint.Set(&mStreamData.nrPlateTint.X);
 	activeShader->muTimer.Set((double)(screen->FrameTime - firstFrame) * (double)mShaderTimer / 1000.);
 	activeShader->muAlphaThreshold.Set(mAlphaThreshold);
-	activeShader->muLightIndex.Set(-1);
-	activeShader->muBoneIndexBase.Set(-1);
+	activeShader->muModelFeatures.Set(mModelMatrixEnabled ? ((gl_model_dqs ? 1 : 0) | (gl_model_readability ? 2 : 0)) : 0);
 	activeShader->muClipSplit.Set(mClipSplit);
 	activeShader->muSpecularMaterial.Set(mGlossiness, mSpecularLevel);
 	activeShader->muAddColor.Set(mStreamData.uAddColor);
@@ -174,15 +187,22 @@ bool FGLRenderState::ApplyShader()
 
 	if (mModelMatrixEnabled)
 	{
-		matrixToGL(mModelMatrix, activeShader->modelmatrix_index);
-		VSMatrix norm;
-		norm.computeNormalMatrix(mModelMatrix);
-		matrixToGL(norm, activeShader->normalmodelmatrix_index);
-		activeShader->currentModelMatrixState = true;
+		if (!activeShader->currentModelMatrixState || !activeShader->hasCachedModelMatrix ||
+			memcmp(activeShader->lastModelMatrix, mModelMatrix.get(), 16 * sizeof(float)) != 0)
+		{
+			memcpy(activeShader->lastModelMatrix, mModelMatrix.get(), 16 * sizeof(float));
+			activeShader->hasCachedModelMatrix = true;
+			matrixToGL(mModelMatrix, activeShader->modelmatrix_index);
+			VSMatrix norm;
+			norm.computeNormalMatrix(mModelMatrix);
+			matrixToGL(norm, activeShader->normalmodelmatrix_index);
+			activeShader->currentModelMatrixState = true;
+		}
 	}
 	else if (activeShader->currentModelMatrixState)
 	{
 		activeShader->currentModelMatrixState = false;
+		activeShader->hasCachedModelMatrix = false;
 		matrixToGL(identityMatrix, activeShader->modelmatrix_index);
 		matrixToGL(identityMatrix, activeShader->normalmodelmatrix_index);
 	}
@@ -319,8 +339,14 @@ void FGLRenderState::ApplyMaterial(FMaterial *mat, int clampmode, int translatio
 
 	clampmode = tex->GetClampMode(clampmode);
 
+    bool simulation=false;
+    if(SimTextures::Enabled)
+    {
+        if(auto state=SimTextures::ForTexture(tex->GetTexture()))
+        {state->lastVisible=SimTextures::Frame;simulation=true;}
+    }
 	// avoid rebinding the same texture multiple times.
-	if (mat == lastMaterial && lastClamp == clampmode && translation == lastTranslation) return;
+	if (!simulation && mat == lastMaterial && lastClamp == clampmode && translation == lastTranslation) return;
 	lastMaterial = mat;
 	lastClamp = clampmode;
 	lastTranslation = translation;
@@ -384,14 +410,13 @@ void FGLRenderState::ApplyBlendMode()
 		blendequation = GL_FUNC_ADD;
 	}
 
-	// Checks must be disabled until all draw code has been converted.
-	//if (srcblend != stSrcBlend || dstblend != stDstBlend)
+	if (srcblend != stSrcBlend || dstblend != stDstBlend)
 	{
 		stSrcBlend = srcblend;
 		stDstBlend = dstblend;
 		glBlendFunc(srcblend, dstblend);
 	}
-	//if (blendequation != stBlendEquation)
+	if (blendequation != stBlendEquation)
 	{
 		stBlendEquation = blendequation;
 		glBlendEquation(blendequation);

@@ -227,6 +227,7 @@ class Thinker : Object native play
 		STAT_CORPSEPOINTER,						// An entry in Hexen's corpse queue
 		STAT_TRAVELLING,						// An actor temporarily travelling to a new map
 		STAT_STATIC,
+		STAT_ARCHITECTURE,					// level-local static architecture (no Tick).
 
 		// Thinkers that do think
 		STAT_FIRST_THINKING=32,

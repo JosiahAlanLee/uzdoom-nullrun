@@ -793,6 +793,10 @@ set (PCH_SOURCES
 	console/c_functions.cpp
 	ct_chat.cpp
 	d_iwad.cpp
+	nr_osc.cpp
+	nr_clock.cpp
+	nr_bus.cpp
+	nr_heavy.cpp
 	d_main.cpp
 	d_defcvars.cpp
 	d_anonstats.cpp
@@ -946,6 +950,8 @@ set (PCH_SOURCES
 	r_data/sprites.cpp
 	r_data/portalgroups.cpp
 	r_data/voxeldef.cpp
+	r_data/simtexture_vm.cpp
+	r_data/simtexture.cpp
 	r_data/r_canvastexture.cpp
 	r_data/r_interpolate.cpp
 	r_data/r_vanillatrans.cpp
@@ -1146,6 +1152,7 @@ set (PCH_SOURCES
 	common/rendering/hwrenderer/postprocessing/hw_postprocessshader_ccmds.cpp
 	common/rendering/gl_load/gl_interface.cpp
 	common/rendering/gl/gl_renderer.cpp
+	common/rendering/gl/gl_modelshadow.cpp
 	common/rendering/gl/gl_stereo3d.cpp
 	common/rendering/gl/gl_framebuffer.cpp
 	common/rendering/gl/gl_renderstate.cpp
@@ -1154,6 +1161,7 @@ set (PCH_SOURCES
 	common/rendering/gl/gl_postprocessstate.cpp
 	common/rendering/gl/gl_debug.cpp
 	common/rendering/gl/gl_buffers.cpp
+	common/rendering/gl/gl_simtexture.cpp
 	common/rendering/gl/gl_hwtexture.cpp
 	common/rendering/gl/gl_samplers.cpp
 	common/rendering/gl/gl_shader.cpp
@@ -1275,7 +1283,16 @@ set( GAME_SOURCES
 set( GAME_NONPCH_SOURCES ${GAME_SOURCES} )
 list( REMOVE_ITEM GAME_NONPCH_SOURCES ${PCH_SOURCES} )
 
+add_subdirectory(nr_score_pd)
 add_executable( zdoom MACOSX_BUNDLE ${GAME_SOURCES} )
+target_link_libraries(zdoom nr_heavy_dsp)
+# Explicit test-only cvars exercise OSC flag gates absent from the four stock cvars.
+option(NR_OSC_TEST_CVARS "Compile OSC integration-test cvars (never ship)" OFF)
+if(NR_OSC_TEST_CVARS)
+    target_sources(zdoom PRIVATE ../tests/osc/engine_cvars.cpp)
+    set_source_files_properties(nr_bus.cpp common/rendering/hwrenderer/data/hw_viewpointbuffer.cpp
+        PROPERTIES COMPILE_DEFINITIONS NR_OSC_TEST_PROBE)
+endif()
 
 target_include_directories( zdoom PRIVATE ${CMAKE_BINARY_DIR} )
 

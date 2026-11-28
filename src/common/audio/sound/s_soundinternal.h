@@ -308,6 +308,8 @@ public:
 	}
 
 	void UpdateSounds(int time);
+	// Game-specific acoustic path estimate. Called only by opt-in spatial SFX.
+	virtual float GetOcclusion(const FVector3& pos) { return 0.f; }
 
 	FSoundChan* StartSound(int sourcetype, const void* source,
 		const FVector3* pt, int channel, EChanFlags flags, FSoundID sound_id, float volume, float attenuation, FRolloffInfo* rolloff = nullptr, float spitch = 0.0f, float startTime = 0.0f);

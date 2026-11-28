@@ -58,6 +58,10 @@ struct PostProcessShader
 
 	FString Name;
 	bool Enabled = false;
+	bool NeedsDepth = false;
+	bool FogLayer = false;
+	bool FogNoHistory = false;
+	float ResolutionScale = 1.0f;
 
 	TMap<FString, PostProcessUniformValue> Uniforms;
 	TMap<FString, FString> Textures;

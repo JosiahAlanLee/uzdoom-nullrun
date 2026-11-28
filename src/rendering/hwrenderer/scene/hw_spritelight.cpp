@@ -24,6 +24,7 @@
 #include "actorinlines.h"
 #include "hw_dynlightdata.h"
 #include "hw_shadowmap.h"
+#include "hw_cvars.h"
 #include "hwrenderer/scene/hw_drawinfo.h"
 #include "hwrenderer/scene/hw_drawstructs.h"
 #include "models.h"
@@ -168,7 +169,7 @@ void HWDrawInfo::GetDynSpriteLight(AActor *self, float x, float y, float z, FSec
 						frac *= (float)smoothstep(light->pSpotOuterAngle->Cos(), light->pSpotInnerAngle->Cos(), cosDir);
 					}
 
-					if (frac > 0 && (!light->shadowmapped || (light->GetRadius() > 0 && screen->mShadowMap.ShadowTest(light->Pos, { x, y, z }))))
+					if (frac > 0 && ((!light->shadowmapped && !(gl_light_shadowmap_actors && !light->DontShadowmap())) || (light->GetRadius() > 0 && screen->mShadowMap.ShadowTest(light->Pos, { x, y, z }))))
 					{
 						lr = light->GetRed() / 255.0f;
 						lg = light->GetGreen() / 255.0f;
@@ -222,7 +223,7 @@ void HWDrawInfo::GetDynSpriteLight(AActor *thing, particle_t *particle, float *o
 // For multithread processing each worker thread needs its own copy, though.
 static thread_local TArray<FDynamicLight*> addedLightsArray;
 
-void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata)
+void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVector3 *samplePos, float sampleRadius)
 {
 	modellightdata.Clear();
 
@@ -232,10 +233,10 @@ void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata)
 
 		addedLights.Clear();
 
-		float x = (float)self->X();
-		float y = (float)self->Y();
-		float z = (float)self->Center();
-		float actorradius = (float)self->RenderRadius();
+		float x = float(samplePos ? samplePos->X : self->X());
+		float y = float(samplePos ? samplePos->Y : self->Y());
+		float z = float(samplePos ? samplePos->Z : self->Center());
+		float actorradius = samplePos ? sampleRadius : float(self->RenderRadius());
 		float radiusSquared = actorradius * actorradius;
 		dl_validcount++;
 
@@ -243,6 +244,7 @@ void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata)
 		{
 			auto section = subsector->section;
 			if (section->validcount == dl_validcount) return;	// already done from a previous subsector.
+			section->validcount = dl_validcount;
 
 			if (self->Level->lightlists.flat_dlist.SSize() > subsector->section->Index())
 			{
@@ -253,7 +255,8 @@ void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata)
 					auto node = pair->Value.get();
 					if (!node) continue;
 					FDynamicLight *light = node->lightsource;
-					if (light->ShouldLightActor(self))
+					// DONTLIGHTSELF protects the world body, not its held weapon.
+					if (light->ShouldLightActor(self) || (samplePos && light->target == self && light->visibletoplayer && light->IsActive() && !((*light->pLightFlags) & LF_DONTLIGHTACTORS)))
 					{
 						int group = subsector->sector->PortalGroup;
 						DVector3 pos = light->PosRelative(group);

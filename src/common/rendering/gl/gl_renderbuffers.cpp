@@ -27,6 +27,7 @@
 #include "hw_cvars.h"
 #include "gl_debug.h"
 #include "gl_renderer.h"
+#include "gl_modelshadow.h"
 #include "gl_renderbuffers.h"
 #include "gl_postprocessstate.h"
 #include "gl_shaderprogram.h"
@@ -34,6 +35,8 @@
 
 #include <random>
 
+CVAR(Bool, gl_pp_timing, false, 0);
+extern bool gpuStatActive;
 EXTERN_CVAR(Int, gl_debug_level)
 CVAR(Int, gl_multisample, 1, CVAR_ARCHIVE|CVAR_GLOBALCONFIG);
 
@@ -142,7 +145,7 @@ void FGLRenderBuffers::Setup(int width, int height, int sceneWidth, int sceneHei
 		I_FatalError("Requested invalid render buffer sizes: screen = %dx%d", width, height);
 
 	int samples = clamp((int)gl_multisample, 0, mMaxSamples);
-	bool needsSceneTextures = (gl_ssao != 0);
+	bool needsSceneTextures = (gl_ssao != 0) || hw_postprocess.customShaders.NeedsDepth();
 
 	GLint activeTex;
 	GLint textureBinding;
@@ -896,6 +899,13 @@ void GLPPRenderState::Draw()
 			buffers->BindSceneNormalTexture(index);
 			break;
 
+		case PPTextureType::ShadowMap:
+			buffers->BindShadowMapTexture(index);
+			break;
+		case PPTextureType::ModelShadowMap:
+			GLRenderer->mModelShadowMap->BindTexture(index);
+			break;
+
 		case PPTextureType::SceneDepth:
 			buffers->BindSceneDepthTexture(index);
 			break;
@@ -975,8 +985,32 @@ void GLPPRenderState::Draw()
 	if (timeGameLoc != -1)
 		glUniform1f(timeGameLoc, TimeGame);
 
-	// Draw the screen quad
+	// Optional diagnostic: asynchronous per-pass GPU elapsed time, no readback stall.
+	struct PendingTime { GLuint Query; FString Name; };
+	static std::vector<PendingTime> pendingTimes;
+	for (auto it = pendingTimes.begin(); it != pendingTimes.end(); )
+	{
+		GLint available = 0;
+		glGetQueryObjectiv(it->Query, GL_QUERY_RESULT_AVAILABLE, &available);
+		if (!available) { ++it; continue; }
+		GLuint64 nanos = 0;
+		glGetQueryObjectui64v(it->Query, GL_QUERY_RESULT, &nanos);
+		Printf("PPGPU %s %.6f ms\n", it->Name.GetChars(), double(nanos) / 1000000.0);
+		glDeleteQueries(1, &it->Query);
+		it = pendingTimes.erase(it);
+	}
+	GLuint timer = 0;
+	if (gl_pp_timing && !gpuStatActive)
+	{
+		glGenQueries(1, &timer);
+		glBeginQuery(GL_TIME_ELAPSED, timer);
+	}
 	GLRenderer->RenderScreenQuad();
+	if (timer)
+	{
+		glEndQuery(GL_TIME_ELAPSED);
+		pendingTimes.push_back({ timer, Shader->FragmentShader });
+	}
 
 	// Advance to next PP texture if our output was sent there
 	if (Output.Type == PPTextureType::NextPipelineTexture)

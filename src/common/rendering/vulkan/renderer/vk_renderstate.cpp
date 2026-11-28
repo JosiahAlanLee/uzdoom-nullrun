@@ -345,6 +345,14 @@ void VkRenderState::ApplyStreamData()
 	else
 		mStreamData.timer = 0.0f;
 
+
+    mStreamData.nrPlateRoom = {0,0,0,0}; mStreamData.nrPlateTint = {0,0,0,0};
+    if (mMaterial.mMaterial && mMaterial.mMaterial->Source()) {
+        const float *p = mMaterial.mMaterial->Source()->GetNrPlate();
+        mStreamData.nrPlateRoom = {p[0],p[1],p[2],p[3]};
+        mStreamData.nrPlateTint = {p[4],0,0,0};
+    }
+
 	if (!mStreamBufferWriter.Write(mStreamData))
 	{
 		WaitForStreamBuffers();

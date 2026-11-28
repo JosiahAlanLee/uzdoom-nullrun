@@ -17,6 +17,7 @@
 #pragma once
 
 #include "matrix.h"
+#include <cstddef>
 
 struct HWDrawInfo;
 
@@ -35,6 +36,11 @@ struct HWViewpointUniforms
 	VSMatrix mViewMatrix;
 	VSMatrix mNormalViewMatrix;
 	FVector4 mCameraPos;
+	FVector4 mNrClock = {0,0,0,0};
+	FVector4 mNrClockExt = {0,0,0,0};
+	FVector4 mNrPlate = {0,0,0,0};
+	FVector4 mNrPlateModes = {0,0,0,0};
+	FVector4 mNrEnvironment = {0,0,0,0};
 	FVector4 mClipLine;
 
 	float mGlobVis = 1.f;
@@ -54,3 +60,9 @@ struct HWViewpointUniforms
 		mNormalViewMatrix.computeNormalMatrix(mViewMatrix);
 	}
 };
+
+static_assert(offsetof(HWViewpointUniforms, mNrClock) % 16 == 0);
+static_assert(offsetof(HWViewpointUniforms, mNrClockExt) == offsetof(HWViewpointUniforms, mNrClock) + 16);
+static_assert(offsetof(HWViewpointUniforms, mClipLine) == offsetof(HWViewpointUniforms, mNrEnvironment) + 16);
+
+static_assert(offsetof(HWViewpointUniforms, mNrEnvironment) == offsetof(HWViewpointUniforms, mNrPlateModes) + 16);

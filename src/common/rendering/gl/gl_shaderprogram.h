@@ -119,6 +119,7 @@ public:
 
 private:
 	std::unique_ptr<FShaderProgram> mShader;
+	std::unique_ptr<FShaderProgram> mModelShader;
 };
 
 }

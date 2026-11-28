@@ -16,6 +16,9 @@
 */
 
 #include "gi.h"
+#include "r_defs.h"
+#include "p_3dfloors.h"
+#include "g_levellocals.h"
 #include "a_dynlight.h"
 #include "m_png.h"
 #include "doomstat.h"
@@ -32,18 +35,111 @@
 #include "d_main.h"
 #include "g_cvars.h"
 #include "v_draw.h"
+#include "texturemanager.h"
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_set>
 
 #include "hw_lightbuffer.h"
 #include "hw_bonebuffer.h"
+#include "hw_models.h"
 #include "hw_cvars.h"
 #include "hwrenderer/data/hw_viewpointbuffer.h"
 #include "hwrenderer/scene/hw_fakeflat.h"
 #include "hwrenderer/scene/hw_clipper.h"
 #include "hwrenderer/scene/hw_portal.h"
 #include "hw_vrmodes.h"
+#include "hwrenderer/postprocessing/hw_postprocess.h"
+#include "hwrenderer/postprocessing/hw_postprocessshader.h"
+#include <vector>
 
 EXTERN_CVAR(Bool, cl_capfps)
+EXTERN_CVAR(Bool, gl_light_shadowmap_models)
 extern bool NoInterpolateView;
+
+// Camera immersion is a render-local read-only hook for the Pd director. It
+// deliberately follows the interpolated eye, rather than the actor's feet.
+CVAR(Float, gl_water_immersion, 0.0f, CVAR_NOSET)
+CVAR(Int, gl_water_volumes, 0, CVAR_NOSET)
+CVAR(Bool, gl_water_overflow, false, CVAR_NOSET)
+
+static void SetWaterState(float immersion, int volumes, bool overflow)
+{
+	gl_water_immersion->ForceSet(UCVarValue(immersion), CVAR_Float);
+	gl_water_volumes->ForceSet(UCVarValue(volumes), CVAR_Int);
+	gl_water_overflow->ForceSet(UCVarValue(overflow), CVAR_Bool);
+}
+
+static void CollectWater(FLevelLocals *Level, const DVector3 &eye)
+{
+	std::vector<float> data;
+	int count = 0;
+	float immersion = 0;
+	bool overflow = false;
+	auto row = [&](double x, double y, double z, double w) {
+		data.insert(data.end(), { float(x), float(y), float(z), float(w) });
+	};
+	for (auto &sub : Level->subsectors)
+	{
+		if (sub.numlines < 3 || (sub.flags & (SSECF_DEGENERATE | SSECF_POLYORG | SSECF_HOLE))) continue;
+		auto sector = sub.sector;
+		std::vector<std::pair<const secplane_t*, const secplane_t*>> liquids;
+		for (auto rover : sector->e->XFloor.ffloors)
+		{
+			// Dynamic fragments duplicate the original prism; do not absorb twice.
+			if ((rover->flags & (FF_EXISTS | FF_SWIMMABLE)) != (FF_EXISTS | FF_SWIMMABLE) ||
+				(rover->flags & (FF_SOLID | FF_DYNAMIC))) continue;
+			liquids.emplace_back(rover->top.plane, rover->bottom.plane);
+		}
+		auto hsec = sector->GetHeightSec();
+		if (hsec && (hsec->MoreFlags & SECMF_UNDERWATERMASK))
+			liquids.emplace_back(&hsec->floorplane, &sector->floorplane);
+		else if (sector->MoreFlags & SECMF_UNDERWATER)
+			liquids.emplace_back(&sector->ceilingplane, &sector->floorplane);
+		if (liquids.empty()) continue;
+		DVector2 center(0, 0);
+		for (unsigned i = 0; i < sub.numlines; ++i) center += sub.firstline[i].v1->fPos();
+		center /= double(sub.numlines);
+		for (auto liquid : liquids)
+		{
+			auto top = liquid.first;
+			auto bottom = liquid.second;
+			if (top->ZatPoint(center) <= bottom->ZatPoint(center)) continue;
+			// A whole-frame fallback avoids rendering only part of an oversized pool.
+			if (++count > 256 || sub.numlines > 128 || data.size()/4 + sub.numlines + 3 > 16384)
+			{ data.clear(); count = 0; overflow = true; goto finished; }
+			row(sub.numlines + 2, 0, 0, 0); // plane count followed by top, bottom, sides
+			auto plane = [&](const secplane_t *p, double sign) {
+				const auto &n = p->Normal();
+				double k = n.Z * sign < 0 ? -1 : 1;
+				row(k*n.X, k*n.Z, k*n.Y, k*p->fD());
+			};
+			// All planes face out: inside is dot(plane, vec4(point,1)) <= 0.
+			plane(top, 1);
+			plane(bottom, -1);
+			bool inside = eye.Z <= top->ZatPoint(eye) && eye.Z >= bottom->ZatPoint(eye);
+			for (unsigned i = 0; i < sub.numlines; ++i)
+			{
+				auto a = sub.firstline[i].v1->fPos();
+				auto b = sub.firstline[i].v2->fPos();
+				auto edge = b - a;
+				DVector2 n(edge.Y, -edge.X);
+				double length = n.Length();
+				if (length > 0) n /= length;
+				if (((center - a) | n) > 0) n = -n;
+				double d = -(n | a);
+				row(n.X, 0, n.Y, d);
+				if ((n | DVector2(eye.X, eye.Y)) + d > 0.01) inside = false;
+			}
+			if (inside) immersion = std::max(immersion, float(clamp((top->ZatPoint(eye) - eye.Z) / 8.0, 0.0, 1.0)));
+		}
+	}
+finished:
+	SetWaterState(count ? immersion : 0, count, overflow);
+	hw_postprocess.water.SetVolumes(data, count, FVector4(float(eye.X), float(eye.Z), float(eye.Y), immersion));
+}
+
 
 static SWSceneDrawer *swdrawer;
 
@@ -57,21 +153,193 @@ void CleanSWDrawer()
 #include "a_dynlight.h"
 
 
-void CollectLights(FLevelLocals* Level)
+//===========================================================================
+//
+// Actor column casters (wishlist item 22a)
+//
+// The 1D shadow map is a 2D, z-less distance map built from level lines. To
+// let actors cast shadows into it ("see the shadow before the creature") we
+// gather up to 32 actors nearest the camera and fold each one into the map
+// as a circle column: the far ray/circle intersection is stored, so the
+// caster's own surface stays lit while everything behind the column is
+// shadowed (see LevelAABBTree::RayTest and shadowmap.fp).
+//
+// Actors are found through the blockmap (actors are linked into blockmap
+// blocks, not subsectors), within gl_light_shadowmap_actorsdist map units
+// around the camera. Positions use the same tic-fraction interpolation as
+// sprite drawing (InterpolatedPosition), so the columns glide at render
+// rate instead of stepping at the playsim's 35 Hz. Only actors that may cast
+// a sprite shadow participate: monsters and players by default, any other
+// actor if flagged RF_CASTSPRITESHADOW, none if RF_NOSPRITESHADOW - the same
+// flags that gate the native blob shadow, so decorations are excluded unless
+// flagged. The camera actor itself is excluded unless
+// gl_light_shadowmap_actors_self is set. The column radius is the physical
+// collision radius unless gl_light_shadowmap_actors_renderradius opts into
+// the render-scaled radius.
+//
+//===========================================================================
+
+static bool ActorCastsShadowColumn(AActor *mo)
+{
+	// Architecture receives light/shadows but must never evict creature casters.
+	if (mo->GetStatNum() == STAT_ARCHITECTURE) return false;
+	if (mo->renderflags & (RF_FLATSPRITE | RF_WALLSPRITE | RF_INVISIBLE)) return false;
+	if (mo->renderflags & RF_CASTSPRITESHADOW) return true;
+	if (mo->renderflags & RF_NOSPRITESHADOW) return false;
+	return (mo->flags3 & MF3_ISMONSTER) || mo->player != nullptr;
+}
+
+struct CasterCandidate
+{
+	AActor *actor;
+	DVector3 pos;
+	double dist2;
+};
+
+static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActor *camera, double ticFrac)
+{
+	static const unsigned int MAX_CASTERS = 32;
+
+	DVector3 campos = camera->InterpolatedPosition(ticFrac);
+	double camx = campos.X;
+	double camy = campos.Y;
+
+	double searchRadius = gl_light_shadowmap_actorsdist;
+	FBlockmap &blockmap = Level->blockmap;
+	int startX = blockmap.GetBlockX(camx);
+	int startY = blockmap.GetBlockY(camy);
+	int blocks = (int)ceil(searchRadius / FBlockmap::MAPBLOCKUNITS);
+
+	TArray<CasterCandidate> candidates;
+	std::unordered_set<AActor *> seen;
+
+	// A big actor is linked into several blocks, so the same actor can show up
+	// more than once; dedupe with a set.
+	for (int by = startY - blocks; by <= startY + blocks; by++)
+	{
+		for (int bx = startX - blocks; bx <= startX + blocks; bx++)
+		{
+			if (!blockmap.isValidBlock(bx, by)) continue;
+			for (FBlockNode *node = blockmap.blocklinks[by * blockmap.bmapwidth + bx]; node != nullptr; node = node->NextActor)
+			{
+				AActor *mo = node->Me;
+				if (mo == nullptr || !ActorCastsShadowColumn(mo)) continue;
+				if (mo == camera && !gl_light_shadowmap_actors_self) continue;
+				if (!seen.insert(mo).second) continue;
+
+				DVector3 mopos = mo->InterpolatedPosition(ticFrac);
+				double dx = mopos.X - camx;
+				double dy = mopos.Y - camy;
+				double dist2 = dx * dx + dy * dy;
+				if (dist2 <= searchRadius * searchRadius)
+					candidates.Push({ mo, mopos, dist2 });
+			}
+		}
+	}
+
+	// Keep the casters nearest the camera. This is a heuristic: a caster just
+	// behind the camera can displace a slightly more distant one that is
+	// actually visible. Accepted for v1; the alternative (per-light caster
+	// lists) costs more than it is worth at this point.
+	if (candidates.Size() > MAX_CASTERS)
+	{
+		std::sort(candidates.Data(), candidates.Data() + candidates.Size(),
+			[](const CasterCandidate &a, const CasterCandidate &b) { return a.dist2 != b.dist2 ? a.dist2 < b.dist2 : a.actor->SpawnOrder < b.actor->SpawnOrder; });
+		candidates.Resize(MAX_CASTERS);
+	}
+
+	sm->SetActorCasterCount(gl_light_shadowmap_actors ? candidates.Size() : 0);
+	sm->ModelTicFrac = ticFrac;
+	for (unsigned int i = 0; i < candidates.Size(); i++)
+	{
+		const CasterCandidate &candidate = candidates[i];
+		AActor *mo = candidate.actor;
+		if (gl_light_shadowmap_models && !screen->IsVulkan()) sm->ModelCasters.Push(mo);
+		// Floats, like the light list: the shadow map only stores relative
+		// 2D distances, and the GPU path works in floats anyway.
+		float cradius = gl_light_shadowmap_actors_renderradius ? (float)mo->RenderRadius() : (float)mo->radius;
+		if (gl_light_shadowmap_actors)
+			sm->SetActorCaster(i, (float)candidate.pos.X, (float)candidate.pos.Y, cradius);
+	}
+}
+
+
+CVAR(Bool, gl_fog_trace, false, 0)
+
+void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 {
 	IShadowMap* sm = &screen->mShadowMap;
+	sm->ModelCasters.Clear();
+	sm->ModelDepthReady = false;
 	int lightindex = 0;
+	struct FogCandidate { const void *source; float position[4], color[4], score; };
+	std::vector<FogCandidate> fogCandidates;
+	DVector3 anchor = camera ? camera->Pos() : DVector3(0, 0, 0);
+	bool stable = false;
+	for (const auto &shader : PostProcessShaders) if (shader.FogLayer && shader.Enabled)
+	{
+		auto value = shader.Uniforms.CheckKey("FogLightAnchor");
+		if (value && value->Type == PostProcessUniformType::Vec3)
+		{
+			anchor = DVector3(value->Values[0], value->Values[1], value->Values[2]);
+			stable = true; break;
+		}
+	}
+	double fogTime = (Level->maptime + ticFrac) / 35.0;
+	if (sm->FogLevel != Level || fogTime < sm->FogLastTime)
+	{
+		for (int j=0;j<4;++j) { sm->FogSources[j]=nullptr; sm->FogWeights[j]=0; }
+		sm->FogLastTime = -1; sm->FogLevel = Level;
+	}
+	double dt = sm->FogLastTime < 0 ? 1.0/60.0 : std::max(0.0, std::min(.05, fogTime-sm->FogLastTime));
+	sm->FogLastTime = fogTime;
+	sm->ClearFogLights();
+	sm->FogWeights[4] = 0;
+	sm->FogPlayerDirection[3] = -1;
 
 	// Todo: this should go through the blockmap in a spiral pattern around the player so that closer lights are preferred.
 	for (auto light = Level->lights; light; light = light->next)
 	{
 		IShadowMap::LightsProcessed++;
-		if (light->shadowmapped && light->IsActive() && lightindex < 1024)
+		// A convex room needs no wall shadow map, but still needs actor columns.
+		const bool actorShadows = (gl_light_shadowmap_actors || (gl_light_shadowmap_models && !screen->IsVulkan())) && !light->DontShadowmap();
+		if ((light->shadowmapped || actorShadows) && light->IsActive() && lightindex < 1024)
 		{
 			IShadowMap::LightsShadowmapped++;
 
 			light->mShadowmapIndex = lightindex;
 			sm->SetLight(lightindex, (float)light->X(), (float)light->Y(), (float)light->Z(), light->GetRadius());
+			// Spot and subtractive lights need different scattering contracts.
+			// Exclude carried lights and restricted lights from room fog.
+			// Explicit actor contract: standalone lamp, owned by the active camera.
+			// Slot four never enters the room ranking, even across room handoffs.
+			bool playerLamp = light->target && light->target->GetClass()->TypeName == FName("NRPlayerLamp") && light->target->master == camera;
+			if (playerLamp && light->GetRed()+light->GetGreen()+light->GetBlue()>0)
+			{
+				float intensity = float(light->GetLightDefIntensity()) / 255.f;
+				sm->FogPositions[4][0]=float(light->X()); sm->FogPositions[4][1]=float(light->Y());
+				sm->FogPositions[4][2]=float(light->Z()); sm->FogPositions[4][3]=light->GetRadius();
+				sm->FogColors[4][0]=light->GetRed()*intensity; sm->FogColors[4][1]=light->GetGreen()*intensity;
+				sm->FogColors[4][2]=light->GetBlue()*intensity; sm->FogColors[4][3]=float(lightindex);
+				sm->FogWeights[4]=1;
+				sm->FogPlayerDirection[0]=float(light->Yaw.Cos()*light->Pitch.Cos());
+				sm->FogPlayerDirection[1]=float(light->Yaw.Sin()*light->Pitch.Cos());
+				sm->FogPlayerDirection[2]=float(-light->Pitch.Sin());
+				sm->FogPlayerDirection[3]=float(light->pSpotOuterAngle->Cos());
+				sm->FogPlayerInner=float(light->pSpotInnerAngle->Cos());
+			}
+			if (!playerLamp && camera && light->GetRadius() > 2.f && !light->IsSpot() && !light->IsSubtractive() &&
+				!light->DontLightMap() && !light->DontLightOthers() && !light->owned)
+			{
+				FogCandidate c = {};
+				c.source = light;
+				c.position[0] = float(light->X()); c.position[1] = float(light->Y()); c.position[2] = float(light->Z()); c.position[3] = light->GetRadius();
+				float intensity = float(light->GetLightDefIntensity()) / 255.f;
+				c.color[0] = light->GetRed()*intensity; c.color[1] = light->GetGreen()*intensity; c.color[2] = light->GetBlue()*intensity; c.color[3] = float(lightindex);
+				c.score = (light->Pos - anchor).LengthSquared();
+				for (int j = 0; j < 4; ++j) if (stable && sm->FogSources[j] == light) c.score *= .72f;
+				fogCandidates.push_back(c);
+			}
 			lightindex++;
 		}
 		else
@@ -81,9 +349,51 @@ void CollectLights(FLevelLocals* Level)
 
 	}
 
+	std::stable_sort(fogCandidates.begin(), fogCandidates.end(), [](const FogCandidate &a, const FogCandidate &b) { return a.score < b.score; });
+	if (!stable)
+	{
+		for (int j=0;j<4;++j) { sm->FogSources[j]=nullptr; sm->FogWeights[j]=1; }
+		for (int j=0;j<4 && j<int(fogCandidates.size());++j) sm->FogSources[j]=fogCandidates[j].source;
+	}
+	for (int slot=0;slot<4;++slot)
+	{
+		bool desired=false, exists=false;
+		for (int j=0;j<int(fogCandidates.size());++j) if (fogCandidates[j].source==sm->FogSources[slot]) { exists=true; desired=j<4; break; }
+		if (!exists) { sm->FogSources[slot]=nullptr; sm->FogWeights[slot]=0; }
+		if (stable) sm->FogWeights[slot]=float(std::clamp(double(sm->FogWeights[slot])+(desired ? dt : -dt)/.65,0.0,1.0));
+		if (sm->FogWeights[slot]<=0)
+		{
+			sm->FogSources[slot]=nullptr;
+			for (int j=0;j<std::min(4,int(fogCandidates.size()));++j)
+			{
+				bool used=false;for (int k=0;k<4;++k) if (sm->FogSources[k]==fogCandidates[j].source) used=true;
+				if (!used) { sm->FogSources[slot]=fogCandidates[j].source; break; }
+			}
+		}
+		for (const auto &c : fogCandidates) if (c.source==sm->FogSources[slot])
+		{
+			for (int j=0;j<4;++j) { sm->FogPositions[slot][j]=c.position[j]; sm->FogColors[slot][j]=c.color[j]*(j<3 ? sm->FogWeights[slot] : 1.f); }
+			break;
+		}
+	}
+	if (gl_fog_trace) for(int j=0;j<4;++j)
+		Printf(PRINT_NONOTIFY, "FOGSLOT clock=%d slot=%d x=%.3f y=%.3f row=%.0f weight=%.5f stable=%d\n",Level->maptime,j,sm->FogPositions[j][0],sm->FogPositions[j][1],sm->FogColors[j][3],sm->FogWeights[j],int(stable));
+
 	for (; lightindex < 1024; lightindex++)
 	{
 		sm->SetLight(lightindex, 0, 0, 0, 0);
+	}
+
+	// Actor column casters (wishlist item 22a). With the cvar off the list is
+	// empty, the uploaded buffer is zero-sized and both shadow consumers
+	// (CPU RayTest and shadowmap.fp) skip the circle tests entirely.
+	if ((gl_light_shadowmap_actors || (gl_light_shadowmap_models && !screen->IsVulkan())) && camera != nullptr)
+	{
+		CollectActorShadowCasters(sm, Level, camera, ticFrac);
+	}
+	else
+	{
+		sm->SetActorCasterCount(0);
 	}
 }
 
@@ -94,17 +404,69 @@ void CollectLights(FLevelLocals* Level)
 //
 //-----------------------------------------------------------------------------
 
+// Independent half-resolution planar scene. Reuses the native plane-mirror
+// handedness/clip convention, not the basin floor's mirror portal. No HUD,
+// postprocess, recursive water pass or second shadow-atlas update is performed.
+static void RenderWaterReflection(HWDrawInfo *main, FRenderState &state)
+{
+ auto &water=hw_postprocess.water;
+ water.BeginReflection();
+ float height;
+ if (!water.SelectReflectionPlane(height)) return;
+ auto reflected=main->Viewpoint;
+ reflected.Pos.Z=2*height-reflected.Pos.Z;
+ reflected.OffPos.Z=2*height-reflected.OffPos.Z;
+ reflected.ViewActor=nullptr;
+ reflected.showviewer=true;
+ auto di=HWDrawInfo::StartDrawInfo(main->Level,nullptr,reflected,nullptr);
+ di->Set3DViewport(state);
+ int width=std::max(1,screen->mSceneViewport.width/2);
+ int heightPixels=std::max(1,screen->mSceneViewport.height/2);
+ state.SetViewport(0,0,width,heightPixels);
+ state.SetScissor(0,0,width,heightPixels);
+ di->SetViewArea();
+ di->SetFullbrightFlags(main->Viewpoint.camera->player);
+ di->VPUniforms.mProjectionMatrix=main->VPUniforms.mProjectionMatrix;
+ di->ProjectionMatrix2=main->ProjectionMatrix2;
+ di->SetClipHeight(height,1.f);
+ int oldFlag=portalState.PlaneMirrorFlag,oldMode=portalState.PlaneMirrorMode;
+ portalState.PlaneMirrorFlag=1;
+ portalState.PlaneMirrorMode=1;
+ std::swap(screen->instack[sector_t::floor],screen->instack[sector_t::ceiling]);
+ di->SetupView(state,reflected.Pos.X,reflected.Pos.Y,reflected.Pos.Z,false,true);
+ water.SetReflection(height,di->VPUniforms.mProjectionMatrix,di->VPUniforms.mViewMatrix);
+ // Mirroring is represented by the matrix; BSP uses the reflected vertical ray.
+ di->Viewpoint.ViewVector3D.Z=-di->Viewpoint.ViewVector3D.Z;
+ di->ProcessScene(false);
+ std::swap(screen->instack[sector_t::floor],screen->instack[sector_t::ceiling]);
+ portalState.PlaneMirrorFlag=oldFlag;
+ portalState.PlaneMirrorMode=oldMode;
+ di->EndDrawInfo();
+ screen->CaptureWaterReflection(width,heightPixels);
+ // Start main eye afresh, including clip uniforms and native G-buffer state.
+ main->mClipper->Clear(); main->mClipper->SetViewpoint(main->Viewpoint);
+ main->vClipper->Clear(); main->vClipper->SetViewpoint(main->Viewpoint);
+ main->rClipper->Clear(); main->rClipper->SetViewpoint(main->Viewpoint);
+ main->Set3DViewport(state);
+ main->SetupView(state,main->Viewpoint.Pos.X,main->Viewpoint.Pos.Y,main->Viewpoint.Pos.Z,false,false);
+}
+
 sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bounds, float fov, float ratio, float fovratio, bool mainview, bool toscreen)
 {
 	auto& RenderState = *screen->RenderState();
+	if (mainview && toscreen) ResetModelShadowPoses();
+	// Register the contact material before scene workers can request it.
+	if (gl_light_shadowmap_models && !screen->IsVulkan())
+		TexMan.CheckForTexture("graphics/model-contact.png", ETextureType::MiscPatch);
 
 	R_SetupFrame(mainvp, r_viewwindow, camera);
 
 	if (mainview && toscreen && !(camera->Level->flags3 & LEVEL3_NOSHADOWMAP) && camera->Level->HasDynamicLights && gl_light_shadowmap && screen->allowSSBO() && (screen->hwcaps & RFL_SHADER_STORAGE_BUFFER))
 	{
 		screen->SetAABBTree(camera->Level->aabbTree);
+		double ticFrac = mainvp.TicFrac;
 		screen->mShadowMap.SetCollectLights([=] {
-			CollectLights(camera->Level);
+			CollectLights(camera->Level, camera, ticFrac);
 		});
 		screen->UpdateShadowMap();
 	}
@@ -162,6 +524,30 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		// Stereo mode specific viewpoint adjustment
 		vp.Pos += eye.GetViewShift(vp.HWAngles.Yaw.Degrees());
 		di->SetupView(RenderState, vp.Pos.X, vp.Pos.Y, vp.Pos.Z, false, false);
+
+		// Capture the main eye matrices before portals and HUD drawing change state.
+		if (mainview)
+		{
+			hw_postprocess.customShaders.BeginScene();
+			if (hw_postprocess.water.Enabled()) CollectWater(camera->Level, vp.Pos);
+			else SetWaterState(0, 0, false);
+		}
+
+		if (mainview && hw_postprocess.water.Enabled())
+		{
+			// Reflection uses the normal scene target; main G-buffer remains separate.
+			RenderState.SetPassType(NORMAL_PASS);
+			RenderState.EnableDrawBuffers(1);
+			screen->SetSceneRenderTarget(false);
+			RenderWaterReflection(di,RenderState);
+			bool useSSAO=(gl_ssao!=0);
+			screen->SetSceneRenderTarget(useSSAO);
+			RenderState.SetPassType(useSSAO?GBUFFER_PASS:NORMAL_PASS);
+			RenderState.EnableDrawBuffers(RenderState.GetPassDrawBufferCount(),true);
+		}
+
+		if (mainview && hw_postprocess.customShaders.NeedsDepth())
+			hw_postprocess.customShaders.SetSceneMatrices(di->VPUniforms.mProjectionMatrix, di->VPUniforms.mViewMatrix);
 
 		di->ProcessScene(toscreen);
 
@@ -323,6 +709,7 @@ sector_t* RenderView(player_t* player)
 	sector_t* retsec;
 	if (!V_IsHardwareRenderer())
 	{
+		SetWaterState(0, 0, false);
 		screen->SetActiveRenderTarget();	// only relevant for Vulkan
 
 		if (!swdrawer) swdrawer = new SWSceneDrawer;

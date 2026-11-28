@@ -1,3 +1,4 @@
+#include "simtexture.h"
 /*
 ** gldefs.cpp
 **
@@ -240,6 +241,7 @@ static const char *CoreKeywords[]=
    "material",
    "lightsizefactor",
    "colorization",
+   "simulationtexture",
    nullptr
 };
 
@@ -265,6 +267,7 @@ enum
    TAG_MATERIAL,
    TAG_LIGHTSIZEFACTOR,
    TAG_COLORIZATION,
+   TAG_SIMTEXTURE,
 };
 
 //==========================================================================
@@ -1809,6 +1812,26 @@ class GLDefsParser
 
 					shaderdesc.Textures[textureName] = textureSource;
 				}
+				else if (sc.Compare("foglayer"))
+				{
+					shaderdesc.FogLayer = true;
+					shaderdesc.NeedsDepth = true;
+				}
+				else if (sc.Compare("fognohistory"))
+				{
+					shaderdesc.FogNoHistory = true;
+				}
+				else if (sc.Compare("resolutionscale"))
+				{
+					sc.MustGetFloat();
+					shaderdesc.ResolutionScale = sc.Float;
+					if (sc.Float != 1.0 && sc.Float != 0.5)
+						sc.ScriptError("ResolutionScale must be 1 or 0.5");
+				}
+				else if (sc.Compare("needsdepth"))
+				{
+					shaderdesc.NeedsDepth = true;
+				}
 				else if (sc.Compare("enabled"))
 				{
 					shaderdesc.Enabled = true;
@@ -1819,6 +1842,20 @@ class GLDefsParser
 				}
 			}
 
+			if (shaderdesc.FogNoHistory && !shaderdesc.FogLayer)
+				sc.ScriptError("FogNoHistory requires FogLayer");
+			if (shaderdesc.ResolutionScale != 1.0f && !shaderdesc.FogLayer)
+				sc.ScriptError("ResolutionScale requires FogLayer");
+			if (shaderdesc.NeedsDepth && shaderdesc.Target.Compare("beforebloom") != 0)
+				sc.ScriptError("NeedsDepth requires the beforebloom target");
+			if (shaderdesc.NeedsDepth)
+			{
+				for (const char *name : { "DepthTexture", "DepthLinearize", "DepthViewport", "DepthInverseViewProjection" })
+				{
+					if (shaderdesc.Uniforms.CheckKey(name) || shaderdesc.Textures.CheckKey(name))
+						sc.ScriptError("NeedsDepth reserves '%s'", name);
+				}
+			}
 			PostProcessShaders.Push(shaderdesc);
 		}
 		else
@@ -1876,7 +1913,14 @@ class GLDefsParser
 					if (!found)
 						sc.ScriptError("Unknown material type '%s' specified\n", sc.String);
 				}
-				else if (sc.Compare("nomipmap"))
+				else if (sc.Compare("plateparams"))
+                {
+                    for (float &value : desc.plate) { sc.MustGetFloat(); value = float(sc.Float); }
+                    if (desc.plate[0] < 2 || desc.plate[0] > 7 || desc.plate[1] < 2 || desc.plate[1] > 7 || int(desc.plate[0]) != desc.plate[0] || int(desc.plate[1]) != desc.plate[1])
+                        sc.ScriptError("Plate modes must be integers 2..7");
+                    for (int i=2;i<5;++i) if (!(desc.plate[i]>=0 && desc.plate[i]<=1)) sc.ScriptError("Plate tint must be finite 0..1");
+                }
+                else if (sc.Compare("nomipmap"))
 				{
 					no_mipmap = true;
 				}
@@ -1965,6 +2009,7 @@ class GLDefsParser
 					return;
 				}
 				tex->SetShaderSpeed(speed);
+				tex->SetNrPlate(desc.plate);
 				for (unsigned i = 0; i < usershaders.Size(); i++)
 				{
 					if (!usershaders[i].shader.CompareNoCase(desc.shader) &&
@@ -2135,6 +2180,9 @@ public:
 					if (cls) GetDefaultByType(cls)->renderflags |= RF_NEVERFULLBRIGHT;
 					*/
 				}
+				break;
+			case TAG_SIMTEXTURE:
+				SimTextures::Parse(sc);
 				break;
 			case TAG_COLORIZATION:
 				ParseColorization(sc);

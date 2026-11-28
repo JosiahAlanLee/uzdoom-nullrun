@@ -250,6 +250,14 @@ const char *FBaseCVar::GetHumanStringDefault(int precision) const
 
 void FBaseCVar::ForceSet (UCVarValue value, ECVarType type, bool nouserinfosend)
 {
+ // Preserve the existing numeric protocol while accepting player-facing mode names.
+ if(type==CVAR_String && value.String && strcmp(GetName(),"nr_music_mode")==0){
+  int mode=-1;
+  if(stricmp(value.String,"heavy")==0)mode=2;
+  else if(stricmp(value.String,"live")==0)mode=1;
+  else if(stricmp(value.String,"stems")==0)mode=0;
+  if(mode>=0){value.Int=mode;type=CVAR_Int;}
+ }
 	auto prev = DoSet(value, type);
 	if ((Flags & CVAR_USERINFO) && !nouserinfosend && !(Flags & CVAR_IGNORE))
 		if (callbacks && callbacks->UserInfoChanged) callbacks->UserInfoChanged(this);

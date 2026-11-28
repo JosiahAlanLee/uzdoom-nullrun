@@ -54,6 +54,8 @@ public:
 	void FirstEye() override;
 	void NextEye(int eyecount) override;
 	void SetSceneRenderTarget(bool useSSAO) override;
+	void ResolveSceneDepth(bool useSSAO) override;
+	void CaptureWaterReflection(int width, int height) override;
 	void UpdateShadowMap() override;
 	void WaitForCommands(bool finish) override;
 	void SetSaveBuffers(bool yes) override;
@@ -65,6 +67,7 @@ public:
 	const char* DeviceName() const override;
 	void SetTextureFilterMode() override;
 	IHardwareTexture *CreateHardwareTexture(int numchannels) override;
+	void StartPrecaching() override;
 	void PrecacheMaterial(FMaterial *mat, int translation) override;
 	void BeginFrame() override;
 	void SetViewportRects(IntRect *bounds) override;

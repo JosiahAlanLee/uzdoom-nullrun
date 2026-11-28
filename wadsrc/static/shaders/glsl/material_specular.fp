@@ -18,25 +18,39 @@
 vec2 lightAttenuation(int i, vec3 normal, vec3 viewdir, float lightcolorA, float glossiness, float specularLevel)
 {
 	vec4 lightpos = lights[i];
+	vec3 d = lightpos.xyz - pixelpos.xyz;
+	float dist2 = dot(d, d);
+	if (dist2 >= lightpos.w * lightpos.w)
+		return vec2(0.0); // Early out lights touching surface but not this fragment
+
 	vec4 lightspot1 = lights[i+2];
 	vec4 lightspot2 = lights[i+3];
 
-	float lightdistance = distance(lightpos.xyz, pixelpos.xyz);
-	if (lightpos.w < lightdistance)
-		return vec2(0.0); // Early out lights touching surface but not this fragment
-
+	float invDist = inversesqrt(max(dist2, 1e-12));
+	float lightdistance = dist2 * invDist;
 	float attenuation = clamp((lightpos.w - lightdistance) / lightpos.w, 0.0, 1.0);
 
 	if (lightspot1.w == 1.0)
 		attenuation *= spotLightAttenuation(lightpos, lightspot1.xyz, lightspot2.x, lightspot2.y);
 
-	vec3 lightdir = normalize(lightpos.xyz - pixelpos.xyz);
+	vec3 lightdir = d * invDist;
 
+	float specularAttenuation = attenuation;
+	if (lightcolorA < 0.0) specularAttenuation *= clamp(dot(normal,lightdir),0.0,1.0);
 	if (lightcolorA < 0.0) // Sign bit is the attenuated light flag
-		attenuation *= clamp(dot(normal, lightdir), 0.0, 1.0);
+		{
+		float ndotl = dot(normal, lightdir);
+		float diffuse = clamp(ndotl,0.0,1.0);
+		if ((uModelFeatures & 2) != 0) diffuse = pow(clamp(ndotl*0.5+0.5,0.0,1.0),2.0);
+		attenuation *= diffuse;
+	}
 
 	if (attenuation > 0.0) // Skip shadow map test if possible
-		attenuation *= shadowAttenuation(lightpos, lightcolorA);
+		{
+		float shadow = shadowAttenuation(lightpos, lightcolorA);
+		attenuation *= shadow;
+		specularAttenuation *= shadow;
+	}
 
 	if (attenuation <= 0.0)
 		return vec2(0.0);
@@ -44,14 +58,22 @@ vec2 lightAttenuation(int i, vec3 normal, vec3 viewdir, float lightcolorA, float
 	vec3 halfdir = normalize(viewdir + lightdir);
 	float specAngle = clamp(dot(halfdir, normal), 0.0f, 1.0f);
 	float phExp = glossiness * 4.0f;
-	return vec2(attenuation, attenuation * specularLevel * pow(specAngle, phExp));
+	return vec2(attenuation, ((uModelFeatures & 2) != 0 ? specularAttenuation : attenuation) * specularLevel * pow(specAngle, phExp));
 }
 
+// Approximate monochromatic sodium only for its narrow amber spectrum.
+// Apply per-light rather than bleaching the white player lamp / ambient albedo.
+vec3 NREnvSpectral(Material material,vec3 lightRGB,float attenuation){
+ if(uNrEnvironment.x<61. || uNrEnvironment.x>63. || uNrEnvironment.w<=0. || lightRGB.r<=.001 || lightRGB.b>lightRGB.r*.035 || lightRGB.g<lightRGB.r*.48 || lightRGB.g>lightRGB.r*.80)return vec3(0);
+ float grey=dot(material.Base.rgb,vec3(.2126,.7152,.0722));
+ return (vec3(grey)-material.Base.rgb)*lightRGB*attenuation*.85*uNrEnvironment.w;
+}
 vec3 ProcessMaterialLight(Material material, vec3 color)
 {
 	vec4 dynlight = uDynLightColor;
 	vec4 specular = vec4(0.0, 0.0, 0.0, 1.0);
 
+	vec3 spectral=vec3(0);
 	vec3 normal = material.Normal;
 	vec3 viewdir = normalize(uCameraPos.xyz - pixelpos.xyz);
 
@@ -66,6 +88,7 @@ vec3 ProcessMaterialLight(Material material, vec3 color)
 				vec4 lightcolor = lights[i+1];
 				vec2 attenuation = lightAttenuation(i, normal, viewdir, lightcolor.a, material.Glossiness, material.SpecularLevel);
 				dynlight.rgb += lightcolor.rgb * attenuation.x;
+                spectral+=NREnvSpectral(material,lightcolor.rgb,attenuation.x);
 				specular.rgb += lightcolor.rgb * attenuation.y;
 			}
 
@@ -99,7 +122,7 @@ vec3 ProcessMaterialLight(Material material, vec3 color)
 		specular.rgb = clamp(desaturate(specular).rgb, 0.0, 1.4);
 	}
 
-	vec3 frag = material.Base.rgb * dynlight.rgb + material.Specular * specular.rgb;
+	vec3 frag = material.Base.rgb * dynlight.rgb + material.Specular * specular.rgb + spectral;
 
 	if (uLightIndex >= 0)
 	{

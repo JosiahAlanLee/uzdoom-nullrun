@@ -23,6 +23,7 @@
 #include "common/rendering/i_modelvertexbuffer.h"
 #include "m_swap.h"
 #include "name.h"
+#include "rigidarm_ik.h"
 
 class DBoneComponents;
 
@@ -131,6 +132,8 @@ public:
 	IQMModel();
 	~IQMModel();
 
+	void DeferLoad(const char* fn, int lumpnum);
+	void EnsureLoaded();
 	bool Load(const char* fn, int lumpnum, const char* buffer, int length) override;
 	int FindFrame(const char* name, bool nodefault) override;
 	int FindFirstFrame(FName name) override;
@@ -152,6 +155,7 @@ public:
 
 private:
 	void LoadGeometry();
+	void LoadGeometryFromReader(IQMFileReader& reader);
 	void UnloadGeometry();
 
 	void LoadPosition(IQMFileReader& reader, const IQMVertexArray& vertexArray);
@@ -161,13 +165,17 @@ private:
 	void LoadBlendWeights(IQMFileReader& reader, const IQMVertexArray& vertexArray);
 
 	int mLumpNum = -1;
+	FString mModelPath;
+	bool mHeaderLoaded = false;
+	bool mGeometryLoaded = false;
 
 	TMap<FName, int> NamedAnimations;
 	TMap<FName, int> NamedJoints;
+	nr_rigid::Profile RigidArmProfile;
+	void InitRigidArmProfile();
 
 	TArray<IQMMesh> Meshes;
 	TArray<IQMTriangle> Triangles;
-	TArray<IQMAdjacency> Adjacency;
 	TArray<IQMJoint> Joints;
 
 	TArray<int> RootJoints;
@@ -179,6 +187,29 @@ private:
 	uint32_t NumVertices = 0;
 
 	TArray<VSMatrix> boneData; // temporary array, used to hold animation data during rendering, set during CalculateBones, uploaded during RenderFrame
+	static constexpr int BONE_CACHE_SLOTS = 8;
+	struct BoneCacheSlot
+	{
+		bool valid = false;
+		bool isIdentity = false;
+		int frame1 = -1;
+		int frame2 = -1;
+		float inter = -2.0f;
+		int frame1Prev = -1;
+		float inter1Prev = -2.0f;
+		int frame2Prev = -1;
+		float inter2Prev = -2.0f;
+		unsigned int uploadClearCount = 0;
+		int uploadBoneIndex = -1;
+		TArray<VSMatrix> bones;
+	};
+	BoneCacheSlot mBoneCache[BONE_CACHE_SLOTS];
+	int mNextBoneCacheSlot = 0;
+	int mActiveBoneCacheSlot = -1;
+	bool mCachedBonesAreIdentity = false;
+	bool mHasBounds = false;
+	float mBoundsMin[3] = { 0.0f, 0.0f, 0.0f };
+	float mBoundsMax[3] = { 0.0f, 0.0f, 0.0f };
 
 	TArray<FModelVertex> Vertices;
 
@@ -186,9 +217,17 @@ private:
 	TArray<VSMatrix> inversebaseframe;
 	TArray<TRS> TRSData;
 public:
-	int NumJoints() override { return Joints.SSize(); }
+	int NumJoints() override { EnsureLoaded(); return Joints.SSize(); }
+	bool HasIdentityBones() const { return mCachedBonesAreIdentity || Joints.SSize() == 0; }
+	bool GetModelBounds(float mins[3], float maxs[3]) const override
+	{
+		if (!mHasBounds) return false;
+		for (int i = 0; i < 3; ++i) { mins[i] = mBoundsMin[i]; maxs[i] = mBoundsMax[i]; }
+		return true;
+	}
 	int FindJoint(FName name) override
 	{
+		EnsureLoaded();
 		int *j = NamedJoints.CheckKey(name);
 
 		return j ? *j : -1;
@@ -196,21 +235,25 @@ public:
 
 	int GetJointParent(int joint) override
 	{
+		EnsureLoaded();
 		return (joint >= 0 && joint < Joints.SSize()) ? Joints[joint].Parent : -1;
 	}
 
 	FName GetJointName(int joint) override
 	{
+		EnsureLoaded();
 		return (joint >= 0 && joint < Joints.SSize()) ? Joints[joint].Name : FName(NAME_None);
 	}
 
 	void GetRootJoints(TArray<int> &out) override
 	{
+		EnsureLoaded();
 		out = RootJoints;
 	}
 
 	void GetJointChildren(int joint, TArray<int> &out) override
 	{
+		EnsureLoaded();
 		if(joint >= 0 && joint < Joints.SSize())
 		{
 			out = Joints[joint].Children;
@@ -219,28 +262,33 @@ public:
 
 	FQuaternion GetJointRotation(int joint) override
 	{
+		EnsureLoaded();
 		return (joint >= 0 && joint < Joints.SSize()) ? Joints[joint].Rotation : FQuaternion(0.0f,0.0f,0.0f,1.0f);
 	}
 
 	FVector3 GetJointPosition(int joint) override
 	{
+		EnsureLoaded();
 		return (joint >= 0 && joint < Joints.SSize()) ? Joints[joint].Position : FVector3(0.0f,0.0f,0.0f);
 	}
 
 	TRS GetJointBaseTRS(int joint) override
 	{
+		EnsureLoaded();
 		return (joint >= 0 && joint < Joints.SSize()) ? TRS{Joints[joint].Translate, Joints[joint].Quaternion, Joints[joint].Scale} : TRS{};
 	}
 
 	TRS GetJointPose(int joint, int frame) override
 	{
+		EnsureLoaded();
 		return (joint >= 0 && joint < Joints.SSize() && frame >= 0 && ((frame * Joints.SSize()) + joint) < TRSData.SSize()) ? TRSData[(frame * Joints.SSize()) + joint] : TRS{} ;
 	}
 	virtual int NumFrames()
 	{
+		EnsureLoaded();
 		return Joints.SSize() > 0 ? (TRSData.SSize() / Joints.SSize()) : 0;
 	}
-	virtual const TArray<VSMatrix>* GetBasePose() { return &baseframe; }
+	virtual const TArray<VSMatrix>* GetBasePose() { EnsureLoaded(); return &baseframe; }
 };
 
 struct IQMReadErrorException { };

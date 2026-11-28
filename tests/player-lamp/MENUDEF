@@ -1,0 +1,12 @@
+OptionValue "NRLampModes" { 0, "None" 1, "Transit pilot lamp" 2, "Head lamp" }
+OptionMenu "NRLampOptions" {
+ Title "Player lamp"
+ Class "NRLampOptionsMenu"
+ DontDim
+ DontBlur
+ Option "Mount", "nr_lamp_mode", "NRLampModes"
+ Slider "Reach", "nr_lamp_radius", 96, 320, 16
+ StaticText "The pilot lamp follows the heavy Transit."
+ StaticText "Both mounts soften rapid beam movement."
+}
+AddOptionMenu "OptionsMenu" { Submenu "Player lamp", "NRLampOptions" }

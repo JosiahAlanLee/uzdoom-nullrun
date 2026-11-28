@@ -2,12 +2,14 @@ version "5.0.0"
 
 // Generic engine code
 #include "zscript/engine/base.zs"
+#include "zscript/engine/nr_osc.zs"
 #include "zscript/engine/dynarrays.zs"
 #include "zscript/engine/maps.zs"
 #include "zscript/engine/dictionary.zs"
 #include "zscript/engine/inputevents.zs"
 #include "zscript/engine/service.zs"
 #include "zscript/engine/ppshader.zs"
+#include "zscript/engine/simtexture.zs"
 #include "zscript/engine/screenjob.zs"
 
 #include "zscript/engine/ui/menu/colorpickermenu.zs"
@@ -317,3 +319,5 @@ version "5.0.0"
 #include "zscript/compatibility.zs"
 #include "zscript/scriptutil/scriptutil.zs"
 #include "zscript/actors/mbf21.zs"
+
+#include "zscript/actors/architecture.zs"

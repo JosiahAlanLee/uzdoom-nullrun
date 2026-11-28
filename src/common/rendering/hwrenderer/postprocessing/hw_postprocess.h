@@ -26,6 +26,7 @@
 #include <memory>
 #include <map>
 #include "intrect.h"
+#include "matrix.h"
 
 #include "hwrenderer/postprocessing/hw_postprocessshader.h"
 
@@ -40,6 +41,7 @@ class PPShader;
 // Binding point for automatic uniforms (separate from user uniforms)
 // Chosen to not conflict with texture bindings (0-N) or shadow map buffers
 constexpr int AUTOMATIC_UNIFORMS_BINDING = 15;
+constexpr int CUSTOM_PP_UNIFORMS_BINDING = 16;
 
 enum class ETonemapMode : uint8_t
 {
@@ -56,7 +58,7 @@ enum class ETonemapMode : uint8_t
 
 enum class PPFilterMode { Nearest, Linear };
 enum class PPWrapMode { Clamp, Repeat };
-enum class PPTextureType { CurrentPipelineTexture, NextPipelineTexture, PPTexture, SceneColor, SceneFog, SceneNormal, SceneDepth, SwapChain, ShadowMap };
+enum class PPTextureType { CurrentPipelineTexture, NextPipelineTexture, PPTexture, SceneColor, SceneFog, SceneNormal, SceneDepth, SwapChain, ShadowMap, ModelShadowMap };
 
 class PPTextureInput
 {
@@ -346,6 +348,7 @@ public:
 	FString Defines;
 	std::vector<UniformFieldDesc> Uniforms;
 	int Version = 330;
+	bool UniformBuffer = false; // Large custom blocks exceed Vulkan push-constant limits.
 
 	std::unique_ptr<PPShaderBackend> Backend;
 };
@@ -797,7 +800,11 @@ struct ShadowMapUniforms
 {
 	float ShadowmapQuality;
 	int NodesCount;
-	float Padding0, Padding1;
+	int ActorCasterCount;
+	float Padding1;
+	float ModelShadowRows[4] = {-1, -1, -1, -1};
+	float PlayerShadowRow = -1;
+	float ShadowPadding[3] = {};
 
 	static std::vector<UniformFieldDesc> Desc()
 	{
@@ -805,8 +812,10 @@ struct ShadowMapUniforms
 		{
 			{ "ShadowmapQuality", UniformType::Float, offsetof(ShadowMapUniforms, ShadowmapQuality) },
 			{ "NodesCount", UniformType::Int, offsetof(ShadowMapUniforms, NodesCount) },
-			{ "Padding0", UniformType::Float, offsetof(ShadowMapUniforms, Padding0) },
+			{ "ActorCasterCount", UniformType::Int, offsetof(ShadowMapUniforms, ActorCasterCount) },
 			{ "Padding1", UniformType::Float, offsetof(ShadowMapUniforms, Padding1) },
+			{ "ModelShadowRows", UniformType::Vec4, offsetof(ShadowMapUniforms, ModelShadowRows) },
+			{ "PlayerShadowRow", UniformType::Float, offsetof(ShadowMapUniforms, PlayerShadowRow) },
 		};
 	}
 };
@@ -830,12 +839,24 @@ private:
 	int CurrentIndex = 0;
 };
 
+struct FogPassUniforms
+{
+	int HistoryValid;
+	float DepthA, DepthB, Padding;
+	static std::vector<UniformFieldDesc> Desc()
+	{
+		return { { "HistoryValid", UniformType::Int, 0 },
+			{ "DepthA", UniformType::Float, 4 }, { "DepthB", UniformType::Float, 8 } };
+	}
+};
+
 class PPCustomShaderInstance
 {
 public:
 	PPCustomShaderInstance(PostProcessShader *desc, std::unique_ptr<PPPersistentBuffer> *lastInputTexture);
 
 	void Run(PPRenderState *renderstate);
+	void ResetFogHistory() { FogHistoryValid = false; }
 
 	PostProcessShader *Desc = nullptr;
 
@@ -845,6 +866,14 @@ private:
 	void SetUniforms(PPRenderState *renderstate);
 
 	PPShader Shader;
+	PPShader FogTemporal = { "shaders/pp/fog_temporal.fp", "", FogPassUniforms::Desc() };
+	PPShader FogComposite = { "shaders/pp/fog_composite.fp", "", FogPassUniforms::Desc() };
+	PPShader FogDepth = { "shaders/pp/fog_depth.fp", "", {} };
+	PPTexture FogRaw;
+	PPTexture FogRawDepth;
+	std::unique_ptr<PPPersistentBuffer> FogHistory;
+	bool FogHistoryValid = false;
+	void CompositeFog(PPRenderState *renderstate);
 	int UniformStructSize = 0;
 	std::vector<UniformFieldDesc> Fields;
 	std::vector<std::unique_ptr<FString>> FieldNames;
@@ -853,6 +882,7 @@ private:
 
 	std::unique_ptr<PPPersistentBuffer> *LastInputTexture;
 	int LastInputTextureBinding = -1;
+	int DepthTextureBinding = -1;
 };
 
 class PPCustomShaders
@@ -860,14 +890,74 @@ class PPCustomShaders
 public:
 	void Run(PPRenderState *renderstate, FString target);
 	void UpdateLastInputTexture(PPRenderState *renderstate);
+	bool NeedsDepth() const;
+	void BeginScene() { DepthResolved = false; }
+	void SetSceneMatrices(const VSMatrix &projection, const VSMatrix &view);
+	void ResolveDepth(PPRenderState *renderstate);
+
+	PPTexture DepthTexture;
+	VSMatrix DepthInverseViewProjection = VSMatrix(1);
 
 private:
 	void CreateShaders();
+	bool DepthResolved = false; // Valid only for the current main-view eye.
+	PPShader DepthCopy = { "shaders/pp/customdepth.fp", "", LinearDepthUniforms::Desc() };
+	PPShader DepthCopyMS = { "shaders/pp/customdepth.fp", "#define MULTISAMPLE\n", LinearDepthUniforms::Desc() };
 
 	std::vector<std::unique_ptr<PPCustomShaderInstance>> mShaders;
 	std::unique_ptr<PPPersistentBuffer> mLastInputTexture;
 	int mLastWidth = 0;
 	int mLastHeight = 0;
+};
+
+// Convex BSP liquid prisms, in renderer coordinates (Doom X, Z, Y).
+struct WaterUniforms
+{
+ float InverseViewProjection[16];
+ float ViewProjection[16];
+ float ReflectionViewProjection[16];
+ FVector4 ReflectionPlane;
+ FVector4 BigThingPosRadius;
+ FVector4 WaterDriftParams;
+ FVector4 EffectParams;
+ FVector4 Camera;
+ FVector4 DepthViewport;
+ int VolumeCount;
+ float Density;
+ float Padding0, Padding1;
+ static std::vector<UniformFieldDesc> Desc()
+ {
+  return {
+   { "InverseViewProjection", UniformType::Mat4, offsetof(WaterUniforms, InverseViewProjection) },
+   { "ViewProjection", UniformType::Mat4, offsetof(WaterUniforms, ViewProjection) },
+   { "ReflectionViewProjection", UniformType::Mat4, offsetof(WaterUniforms, ReflectionViewProjection) },
+   { "ReflectionPlane", UniformType::Vec4, offsetof(WaterUniforms, ReflectionPlane) },
+   { "BigThingPosRadius", UniformType::Vec4, offsetof(WaterUniforms, BigThingPosRadius) },
+   { "WaterDriftParams", UniformType::Vec4, offsetof(WaterUniforms, WaterDriftParams) },
+   { "EffectParams", UniformType::Vec4, offsetof(WaterUniforms, EffectParams) },
+   { "Camera", UniformType::Vec4, offsetof(WaterUniforms, Camera) },
+   { "DepthViewport", UniformType::Vec4, offsetof(WaterUniforms, DepthViewport) },
+   { "VolumeCount", UniformType::Int, offsetof(WaterUniforms, VolumeCount) },
+   { "Density", UniformType::Float, offsetof(WaterUniforms, Density) }
+  };
+ }
+};
+
+class PPWater
+{
+public:
+ bool Enabled() const;
+ void SetVolumes(const std::vector<float> &data, int count, const FVector4 &camera);
+ bool SelectReflectionPlane(float &height) const;
+ void BeginReflection() { Uniforms.ReflectionPlane = FVector4(0,0,0,0); }
+ void SetReflection(float height, const VSMatrix &projection, const VSMatrix &view);
+ PPTexture Reflection = { 1, 1, PixelFormat::Rgba16f };
+ void Render(PPRenderState *state);
+private:
+ WaterUniforms Uniforms = {};
+ std::vector<float> VolumeData;
+ PPTexture Volumes;
+ PPShader Shader = { "shaders/pp/water.fp", "", WaterUniforms::Desc() };
 };
 
 class PPShadowMap
@@ -896,6 +986,7 @@ public:
 	PPAmbientOcclusion ssao;
 	PPPresent present;
 	PPShadowMap shadowmap;
+	PPWater water;
 	PPCustomShaders customShaders;
 
 

@@ -16,6 +16,7 @@
 */
 
 #include <algorithm>
+#include <cmath>
 #include "hw_aabbtree.h"
 
 namespace hwrenderer
@@ -48,7 +49,7 @@ TArray<int> LevelAABBTree::FindNodePath(unsigned int line, unsigned int node)
 	return path;
 }
 
-double LevelAABBTree::RayTest(const DVector3 &ray_start, const DVector3 &ray_end)
+double LevelAABBTree::RayTest(const DVector3 &ray_start, const DVector3 &ray_end, const float *casters, int caster_count)
 {
 	// Precalculate some of the variables used by the ray/line intersection test
 	DVector2 raydelta = (ray_end - ray_start).XY();
@@ -92,38 +93,89 @@ double LevelAABBTree::RayTest(const DVector3 &ray_start, const DVector3 &ray_end
 		}
 	}
 
+	// Fold circle casters into the result (wishlist item 22a: actor columns in the 2D shadow map).
+	//
+	// A caster is treated as an infinite vertical column whose cross section is a 2D circle.
+	// For each circle that the ray crosses we use the FAR ray/circle intersection, not the
+	// near one. This is the self-shadow trick: a fragment on the caster's own surface lies
+	// on or inside the circle, at or before the far exit, so it compares against a stored
+	// distance that is at least its own and stays lit. Everything behind the far exit is
+	// shadowed. Using the near intersection instead would put the caster's front surface
+	// past the stored distance and black the caster out.
+	//
+	// The map is 2D and z-less by design (see hw_shadowmap.cpp), so the column has no
+	// height: a light under a floor already lights through it, and this only adds the
+	// same 2D behaviour for actors.
+	if (caster_count > 0 && casters != nullptr)
+	{
+		double raylen = sqrt(raydist2);
+		DVector2 raystart = ray_start.XY();
+
+		for (int i = 0; i < caster_count; i++)
+		{
+			const float *c = casters + i * 4;
+			double cr = c[2];
+			if (cr <= 0.0)
+				continue;
+
+			// Cheap early-out: skip the circle if its nearest point is beyond the ray end.
+			DVector2 oc(c[0] - raystart.X, c[1] - raystart.Y);
+			double oclen = sqrt(oc | oc);
+
+			// A light inside (or on) a caster's circle belongs to the caster -
+			// a creature's own glow, the player's flashlight. Every ray from
+			// such a light exits the circle within roughly one diameter, so
+			// folding the far exit in would clamp the whole light's reach to
+			// the caster's size and black the light out. Skip the caster for
+			// such lights instead; the carried light then reaches past its
+			// owner, which is what a carried light should do. (The tradeoff:
+			// the owner's column no longer occludes that one light, so things
+			// behind the owner stay lit for it. Acceptable - the light sits
+			// inside the body.) The 1.0 epsilon absorbs float position noise
+			// for a light placed exactly on the circle.
+			if (oclen <= cr + 1.0)
+				continue;
+
+			if (oclen - cr >= raylen)
+				continue;
+
+			// Ray/circle intersection. t_center is the fractional position of the
+			// closest point on the ray line to the circle center; h is half the
+			// chord length in ray fractions.
+			double t_center = (oc | raydelta) / raydist2;
+			DVector2 closest = raystart + raydelta * t_center;
+			DVector2 diff = closest - DVector2(c[0], c[1]);
+			double d2 = diff | diff;
+			if (d2 >= cr * cr)
+				continue; // ray misses the circle
+
+			double t_far = t_center + sqrt(cr * cr - d2) / raylen;
+			if (t_far > 0.0)
+				hit_fraction = std::min(hit_fraction, t_far);
+		}
+	}
+
 	return hit_fraction;
 }
 
 bool LevelAABBTree::OverlapRayAABB(const DVector2 &ray_start2d, const DVector2 &ray_end2d, const AABBTreeNode &node)
 {
-	// To do: simplify test to use a 2D test
-	DVector3 ray_start = DVector3(ray_start2d, 0.0);
-	DVector3 ray_end = DVector3(ray_end2d, 0.0);
-	DVector3 aabb_min = DVector3(node.aabb_left, node.aabb_top, -1.0);
-	DVector3 aabb_max = DVector3(node.aabb_right, node.aabb_bottom, 1.0);
+	DVector2 c = (ray_start2d + ray_end2d) * 0.5;
+	DVector2 w = ray_end2d - c;
+	DVector2 h((node.aabb_right - node.aabb_left) * 0.5, (node.aabb_bottom - node.aabb_top) * 0.5);
 
-	// Standard 3D ray/AABB overlapping test.
-	// The details for the math here can be found in Real-Time Rendering, 3rd Edition.
-	// We could use a 2D test here instead, which would probably simplify the math.
+	c.X -= (node.aabb_right + node.aabb_left) * 0.5;
+	c.Y -= (node.aabb_bottom + node.aabb_top) * 0.5;
 
-	DVector3 c = (ray_start + ray_end) * 0.5f;
-	DVector3 w = ray_end - c;
-	DVector3 h = (aabb_max - aabb_min) * 0.5f; // aabb.extents();
+	DVector2 v(fabs(w.X), fabs(w.Y));
 
-	c -= (aabb_max + aabb_min) * 0.5f; // aabb.center();
+	if (fabs(c.X) > v.X + h.X || fabs(c.Y) > v.Y + h.Y)
+		return false;
 
-	DVector3 v = DVector3(fabs(w.X), fabs(w.Y), fabs(w.Z));
+	if (fabs(c.X * w.Y - c.Y * w.X) > h.X * v.Y + h.Y * v.X)
+		return false;
 
-	if (fabs(c.X) > v.X + h.X || fabs(c.Y) > v.Y + h.Y || fabs(c.Z) > v.Z + h.Z)
-		return false; // disjoint;
-
-	if (fabs(c.Y * w.Z - c.Z * w.Y) > h.Y * v.Z + h.Z * v.Y ||
-		fabs(c.X * w.Z - c.Z * w.X) > h.X * v.Z + h.Z * v.X ||
-		fabs(c.X * w.Y - c.Y * w.X) > h.X * v.Y + h.Y * v.X)
-		return false; // disjoint;
-
-	return true; // overlap;
+	return true;
 }
 
 double LevelAABBTree::IntersectRayLine(const DVector2 &ray_start, const DVector2 &ray_end, int line_index, const DVector2 &raydelta, double rayd, double raydist2)

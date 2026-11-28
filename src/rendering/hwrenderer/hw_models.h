@@ -29,6 +29,10 @@ class HWSprite;
 struct HWDrawInfo;
 class FRenderState;
 
+bool ShouldDrawModelContactShadow(AActor *actor);
+void ResetModelShadowPoses();
+void AnimateModelBones(AActor *actor, double ticFrac);
+
 
 class FHWModelRenderer : public FModelRenderer
 {

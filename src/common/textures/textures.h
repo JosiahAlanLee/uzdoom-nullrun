@@ -98,6 +98,7 @@ struct UserShaderDesc
 	FString shader;
 	MaterialShaderIndex shaderType;
 	FString defines;
+	float plate[5] = {}; // material-owned m,n,tint; zero for ordinary materials
 	bool disablealphatest = false;
 	uint8_t shaderFlags = 0;
 };

@@ -194,7 +194,7 @@ void VkDescriptorSetManager::RemoveMaterial(VkMaterial* texture)
 	Materials.erase(texture->it);
 }
 
-VulkanDescriptorSet* VkDescriptorSetManager::GetInput(VkPPRenderPassSetup* passSetup, const TArray<PPTextureInput>& textures, bool bindShadowMapBuffers)
+VulkanDescriptorSet* VkDescriptorSetManager::GetInput(VkPPRenderPassSetup* passSetup, const TArray<PPTextureInput>& textures, bool bindShadowMapBuffers, const TArray<uint8_t>* uniforms)
 {
 	auto descriptors = AllocatePPDescriptorSet(passSetup->DescriptorLayout.get());
 	descriptors->SetDebugName("VkPostprocess.descriptors");
@@ -212,6 +212,21 @@ VulkanDescriptorSet* VkDescriptorSetManager::GetInput(VkPPRenderPassSetup* passS
 		imageTransition.AddImage(tex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false);
 	}
 
+	// A fresh immutable upload per draw avoids overwriting an in-flight fog pass.
+	if (uniforms)
+	{
+		auto buffer = BufferBuilder()
+			.Size(uniforms->Size())
+			.Usage(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU)
+			.DebugName("CustomPPUniforms")
+			.Create(fb->device.get());
+		void* data = buffer->Map(0, uniforms->Size());
+		memcpy(data, uniforms->Data(), uniforms->Size());
+		buffer->Unmap();
+		write.AddBuffer(descriptors.get(), CUSTOM_PP_UNIFORMS_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, buffer.get());
+		fb->GetCommands()->DrawDeleteList->Add(std::move(buffer));
+	}
+
 	// Bind automatic uniforms buffer
 	write.AddBuffer(descriptors.get(), AUTOMATIC_UNIFORMS_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, fb->GetPostprocess()->GetAutomaticUniformsBuffer());
 
@@ -220,6 +235,7 @@ VulkanDescriptorSet* VkDescriptorSetManager::GetInput(VkPPRenderPassSetup* passS
 		write.AddBuffer(descriptors.get(), LIGHTNODES_BINDINGPOINT, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, fb->GetBufferManager()->LightNodes->mBuffer.get());
 		write.AddBuffer(descriptors.get(), LIGHTLINES_BINDINGPOINT, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, fb->GetBufferManager()->LightLines->mBuffer.get());
 		write.AddBuffer(descriptors.get(), LIGHTLIST_BINDINGPOINT, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, fb->GetBufferManager()->LightList->mBuffer.get());
+		write.AddBuffer(descriptors.get(), LIGHTCASTERS_BINDINGPOINT, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, (fb->mShadowMap.ActorCasterCount() > 0 ? fb->GetBufferManager()->LightCasters : fb->GetBufferManager()->LightList)->mBuffer.get());
 	}
 
 	write.Execute(fb->device.get());
@@ -244,7 +260,7 @@ std::unique_ptr<VulkanDescriptorSet> VkDescriptorSetManager::AllocatePPDescripto
 	PPDescriptorPool = DescriptorPoolBuilder()
 		.AddPoolSize(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 200)
 		.AddPoolSize(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4)
-		.AddPoolSize(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 100)  // For automatic uniforms
+		.AddPoolSize(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 200)  // Automatic + optional custom blocks
 		.MaxSets(100)
 		.DebugName("PPDescriptorPool")
 		.Create(fb->device.get());

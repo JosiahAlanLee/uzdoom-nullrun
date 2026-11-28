@@ -22,6 +22,7 @@
 **
 */
 
+#include "nr_bus.h"
 #include "events.h"
 #include "vmintern.h"
 #include "r_utility.h"
@@ -666,6 +667,7 @@ void EventManager::WorldLoaded()
 		if (!handler->IsStatic() && savegamerestore) continue; // don't execute WorldLoaded for handlers loaded from the savegame.
 		handler->WorldLoaded();
 	}
+	if (Level == primaryLevel && this != &staticEventManager) NR_OSC_MapLoaded();
 }
 
 void EventManager::WorldUnloaded(const FString& nextmap)
@@ -703,6 +705,7 @@ void EventManager::WorldThingDied(AActor* actor, AActor* inflictor)
 
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
 		handler->WorldThingDied(actor, inflictor);
+	if (NR_OSC_Enabled && Level == primaryLevel && this != &staticEventManager) NR_OSC_KillActive(actor);
 }
 
 bool EventManager::WorldHitscanPreFired(AActor* actor, DAngle angle, double distance, DAngle pitch, int damage, FName damageType, PClassActor *pufftype, int flags, double sz, double offsetforward, double offsetside)
@@ -802,6 +805,7 @@ void EventManager::WorldThingDamaged(AActor* actor, AActor* inflictor, AActor* s
 
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
 		handler->WorldThingDamaged(actor, inflictor, source, damage, mod, flags, angle);
+	if (NR_OSC_Enabled && Level == primaryLevel && this != &staticEventManager) NR_OSC_DamageActive(actor, damage, mod.GetChars());
 }
 
 void EventManager::WorldThingDestroyed(AActor* actor)
@@ -907,6 +911,7 @@ void EventManager::PlayerDied(int num)
 
 	for (DStaticEventHandler* handler = FirstEventHandler; handler; handler = handler->next)
 		handler->PlayerDied(num);
+	if (NR_OSC_Enabled && Level == primaryLevel && this != &staticEventManager) NR_OSC_PlayerDiedActive(num);
 }
 
 void EventManager::PlayerDisconnected(int num)

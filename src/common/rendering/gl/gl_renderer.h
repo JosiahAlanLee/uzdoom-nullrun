@@ -59,6 +59,7 @@ namespace OpenGLRenderer
 	class FPresent3DColumnShader;
 	class FPresent3DRowShader;
 	class FShadowMapShader;
+	class FGLModelShadowMap;
 
 class FGLRenderer
 {
@@ -83,6 +84,7 @@ public:
 	FPresent3DColumnShader *mPresent3dColumnShader = nullptr;
 	FPresent3DRowShader *mPresent3dRowShader = nullptr;
 	FShadowMapShader *mShadowMapShader = nullptr;
+	FGLModelShadowMap *mModelShadowMap = nullptr;
 
 	int mLightMapID = 0;
 

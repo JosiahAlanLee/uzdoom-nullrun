@@ -217,7 +217,7 @@ struct StreamData
 
 	FVector4 uDetailParms;
 	FVector4 uNpotEmulation;
-	FVector4 padding1, padding2, padding3;
+	FVector4 nrPlateRoom, nrPlateTint, padding3;
 };
 
 class FRenderState
@@ -639,6 +639,9 @@ private:
 	}
 
 public:
+	// A completed wipe destroys its temporary texture materials.
+	void ClearMaterial() { mMaterial.Reset(); }
+
 	void SetMaterial(FGameTexture* tex, EUpscaleFlags upscalemask, int scaleflags, int clampmode, int translation, int overrideshader)
 	{
 		tex->setSeen();

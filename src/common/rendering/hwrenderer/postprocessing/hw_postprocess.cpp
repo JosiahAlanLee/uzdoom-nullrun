@@ -22,13 +22,20 @@
 
 #include "v_video.h"
 #include "hw_postprocess.h"
+#include "filesystem.h"
+#include "cmdlib.h"
 #include "hw_cvars.h"
 #include "hwrenderer/postprocessing/hw_postprocess_cvars.h"
 #include "hwrenderer/postprocessing/hw_postprocessshader.h"
 #include <random>
 #include "texturemanager.h"
+#include "hw_shadowmap.h"
 
 #include "stats.h"
+
+// Defined with the OpenGL model shadow atlas (gl_modelshadow.cpp).
+int ModelShadowFaceSize();
+float ModelShadowBias();
 
 Postprocess hw_postprocess;
 
@@ -881,6 +888,7 @@ void PPShadowMap::Update(PPRenderState* renderstate)
 	ShadowMapUniforms uniforms;
 	uniforms.ShadowmapQuality = (float)gl_shadowmap_quality;
 	uniforms.NodesCount = screen->mShadowMap.NodesCount();
+	uniforms.ActorCasterCount = screen->mShadowMap.ActorCasterCount();
 
 	renderstate->PushGroup("shadowmap");
 
@@ -900,6 +908,49 @@ void PPShadowMap::Update(PPRenderState* renderstate)
 
 CVAR(Bool, gl_custompost, true, 0)
 
+bool PPCustomShaders::NeedsDepth() const
+{
+	if (hw_postprocess.water.Enabled()) return true;
+	if (gl_custompost)
+	{
+		for (const auto &shader : PostProcessShaders)
+		{
+			if (shader.Enabled && shader.NeedsDepth) return true;
+		}
+	}
+	return false;
+}
+
+void PPCustomShaders::SetSceneMatrices(const VSMatrix &projection, const VSMatrix &view)
+{
+	auto viewProjection = projection;
+	viewProjection.multMatrix(view);
+	viewProjection.inverseMatrix(DepthInverseViewProjection);
+}
+
+void PPCustomShaders::ResolveDepth(PPRenderState *renderstate)
+{
+	if (DepthResolved || !NeedsDepth()) return;
+	const auto &viewport = screen->mScreenViewport;
+	if (DepthTexture.Width != viewport.width || DepthTexture.Height != viewport.height)
+		DepthTexture = { viewport.width, viewport.height, PixelFormat::R32f };
+
+	LinearDepthUniforms uniforms = {};
+	uniforms.InverseDepthRangeA = 1.0f;
+	uniforms.Scale = { 1.0f, 1.0f };
+	uniforms.Offset = { 0.0f, 0.0f };
+	renderstate->Clear();
+	renderstate->Shader = gl_multisample > 1 ? &DepthCopyMS : &DepthCopy;
+	renderstate->Uniforms.Set(uniforms);
+	renderstate->Viewport = { 0, 0, viewport.width, viewport.height };
+	renderstate->SetInputSceneDepth(0);
+	renderstate->SetInputSceneColor(1);
+	renderstate->SetOutputTexture(&DepthTexture);
+	renderstate->SetNoBlend();
+	renderstate->Draw();
+	DepthResolved = true;
+}
+
 void PPCustomShaders::Run(PPRenderState *renderstate, FString target)
 {
 	if (!gl_custompost)
@@ -918,6 +969,7 @@ void PPCustomShaders::Run(PPRenderState *renderstate, FString target)
 
 	for (auto &shader : mShaders)
 	{
+		if (!shader->Desc->Enabled) shader->ResetFogHistory();
 		if (shader->Desc->Target == target && shader->Desc->Enabled)
 		{
 			shader->Run(renderstate);
@@ -981,6 +1033,22 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 		default: break;
 		}
 	}
+	if (Desc->NeedsDepth)
+	{
+		AddUniformField(offset, "DepthLinearize", UniformType::Vec2, sizeof(float) * 2);
+		AddUniformField(offset, "DepthViewport", UniformType::Vec4, sizeof(float) * 4);
+		AddUniformField(offset, "DepthInverseViewProjection", UniformType::Mat4, sizeof(float) * 16, 16);
+	}
+	if (Desc->FogLayer) for (int i = 0; i < 5; ++i)
+	{
+		AddUniformField(offset, FStringf("FogLightPosition%d", i), UniformType::Vec4, 16);
+		AddUniformField(offset, FStringf("FogLightColor%d", i), UniformType::Vec4, 16);
+	}
+	if (Desc->FogLayer) {
+        AddUniformField(offset, "FogPlayerDirection", UniformType::Vec4, 16);
+        AddUniformField(offset, "FogPlayerInner", UniformType::Float, sizeof(float));
+        AddUniformField(offset, "FogModelShadows", UniformType::Int, sizeof(int));
+    }
 	UniformStructSize = ((int)offset + 15) / 16 * 16;
 
 	// Build the input textures
@@ -1011,12 +1079,34 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 	LastInputTextureBinding = binding;
 	uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D LastInputTexture;\n", LastInputTextureBinding);
 
+	if (Desc->NeedsDepth)
+	{
+		DepthTextureBinding = binding + 1;
+		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D DepthTexture;\n", DepthTextureBinding);
+	}
+
+	if (Desc->FogLayer)
+		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D FogShadowMap;\n", DepthTextureBinding + 1);
+	if (Desc->FogLayer)
+	{
+		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D FogModelShadowMap;\n", DepthTextureBinding + 2);
+		uniformTextures.AppendFormat("#define MODEL_SHADOW_FACE %d.0\n#define MODEL_SHADOW_NEAR %.4f\n#define MODEL_SHADOW_FAR %.4f\n", ModelShadowFaceSize(), ModelShadowBias(), ModelShadowBias() * 4.f);
+		uniformTextures += GetStringFromLump(fileSystem.CheckNumForFullName("shaders/glsl/modelshadow_sample.glsl"));
+		uniformTextures += R"(
+float FogModelVisibility(vec3 doomPosition, int lightSlot) {
+    if(FogModelShadows==0) return 1.0;
+    vec4 p[5]=vec4[5](FogLightPosition0,FogLightPosition1,FogLightPosition2,FogLightPosition3,FogLightPosition4);
+    return sampleModelShadow(FogModelShadowMap,(doomPosition-p[lightSlot].xyz).xzy,lightSlot,FogModelShadows);
+}
+)";
+	}
 	FString prolog;
 	prolog += uniformTextures;
 	prolog += pipelineInOut;
 	// Note: Automatic uniforms (InputTimeDelta, InputTime, InputTimeGame) are added by backends
 
 	Shader = PPShader(Desc->ShaderLumpName, prolog, Fields);
+	Shader.UniformBuffer = UniformStructSize > 128;
 }
 
 void PPCustomShaderInstance::Run(PPRenderState *renderstate)
@@ -1027,15 +1117,72 @@ void PPCustomShaderInstance::Run(PPRenderState *renderstate)
 	renderstate->Shader = &Shader;
 	renderstate->Viewport = screen->mScreenViewport;
 	renderstate->SetNoBlend();
-	renderstate->SetOutputNext();
-	//renderstate->SetDebugName(Desc->ShaderLumpName.GetChars());
+	if (Desc->FogLayer)
+	{
+		int width = max(1, int(renderstate->Viewport.width * Desc->ResolutionScale));
+		int height = max(1, int(renderstate->Viewport.height * Desc->ResolutionScale));
+		if (!FogHistory || FogRaw.Width != width || FogRaw.Height != height)
+		{
+			FogRaw = { width, height, PixelFormat::Rgba16f };
+			FogRawDepth = { width, height, PixelFormat::R32f };
+			FogHistory = std::make_unique<PPPersistentBuffer>(width, height, PixelFormat::Rgba16f);
+			FogHistoryValid = false;
+		}
+		renderstate->Viewport = { 0, 0, width, height };
+		renderstate->SetOutputTexture(&FogRaw);
+	}
+	else renderstate->SetOutputNext();
 
 	SetTextures(renderstate);
 	SetUniforms(renderstate);
 
 	renderstate->Draw();
+	if (Desc->FogLayer) CompositeFog(renderstate);
 
 	renderstate->PopGroup();
+}
+
+void PPCustomShaderInstance::CompositeFog(PPRenderState *renderstate)
+{
+	FogPassUniforms uniforms = { FogHistoryValid ? 1 : 0,
+		1.0f / screen->GetZFar() - 1.0f / screen->GetZNear(), 1.0f / screen->GetZNear(), 0 };
+	if (!Desc->FogNoHistory)
+	{
+		// Fog-only history: RGB inscattering, A opacity. No scene pixels enter it.
+		renderstate->Clear();
+		renderstate->Shader = &FogTemporal;
+		renderstate->Uniforms.Set(uniforms);
+		renderstate->Viewport = { 0, 0, FogRaw.Width, FogRaw.Height };
+		renderstate->SetInputTexture(0, &FogRaw);
+		renderstate->SetInputTexture(1, FogHistory->GetRead());
+		renderstate->SetOutputTexture(FogHistory->GetWrite());
+		renderstate->SetNoBlend();
+		renderstate->Draw();
+		FogHistory->Swap();
+		FogHistoryValid = true;
+
+	}
+
+	// Save the depth sampled at low-res texel centres for bilateral upsampling.
+	renderstate->Clear();
+	renderstate->Shader = &FogDepth;
+	renderstate->Viewport = { 0, 0, FogRaw.Width, FogRaw.Height };
+	renderstate->SetInputTexture(0, &hw_postprocess.customShaders.DepthTexture);
+	renderstate->SetOutputTexture(&FogRawDepth);
+	renderstate->SetNoBlend();
+	renderstate->Draw();
+
+	renderstate->Clear();
+	renderstate->Shader = &FogComposite;
+	renderstate->Uniforms.Set(uniforms);
+	renderstate->Viewport = screen->mScreenViewport;
+	renderstate->SetInputCurrent(0);
+	renderstate->SetInputTexture(1, Desc->FogNoHistory ? &FogRaw : FogHistory->GetRead());
+	renderstate->SetInputTexture(2, &hw_postprocess.customShaders.DepthTexture);
+	renderstate->SetInputTexture(3, &FogRawDepth);
+	renderstate->SetOutputNext();
+	renderstate->SetNoBlend();
+	renderstate->Draw();
 }
 
 void PPCustomShaderInstance::SetTextures(PPRenderState *renderstate)
@@ -1083,6 +1230,18 @@ void PPCustomShaderInstance::SetTextures(PPRenderState *renderstate)
 		}
 	}
 
+	if (Desc->NeedsDepth)
+		renderstate->SetInputTexture(DepthTextureBinding, &hw_postprocess.customShaders.DepthTexture);
+
+	if (Desc->FogLayer)
+	{
+		if (screen->mShadowMap.Enabled())
+			renderstate->SetInputSpecialType(DepthTextureBinding + 1, PPTextureType::ShadowMap);
+		else renderstate->SetInputTexture(DepthTextureBinding + 1, &hw_postprocess.customShaders.DepthTexture);
+		if (screen->mShadowMap.ModelDepthReady && !screen->IsVulkan())
+			renderstate->SetInputSpecialType(DepthTextureBinding + 2, PPTextureType::ModelShadowMap);
+		else renderstate->SetInputTexture(DepthTextureBinding + 2, &hw_postprocess.customShaders.DepthTexture);
+	}
 	if (LastInputTexture && *LastInputTexture && LastInputTextureBinding >= 0)
 	{
 		auto texture = (*LastInputTexture)->GetRead();
@@ -1166,6 +1325,33 @@ void PPCustomShaderInstance::SetUniforms(PPRenderState *renderstate)
 		memcpy(&uniforms[timeGameOffset->second], &renderstate->TimeGame, sizeof(float));
 	}
 
+	if (Desc->NeedsDepth)
+	{
+		float linearize[2] = { 1.0f / screen->GetZFar() - 1.0f / screen->GetZNear(), 1.0f / screen->GetZNear() };
+		memcpy(&uniforms[FieldOffset["DepthLinearize"]], linearize, sizeof(linearize));
+		auto scale = screen->SceneScale();
+		auto offset = screen->SceneOffset();
+		float viewport[4] = { scale.X, scale.Y, offset.X, offset.Y };
+		memcpy(&uniforms[FieldOffset["DepthViewport"]], viewport, sizeof(viewport));
+		float inverse[16];
+		hw_postprocess.customShaders.DepthInverseViewProjection.copy(inverse);
+		memcpy(&uniforms[FieldOffset["DepthInverseViewProjection"]], inverse, sizeof(inverse));
+	}
+	if (Desc->FogLayer)
+	{
+		memcpy(&uniforms[FieldOffset["FogPlayerDirection"]], screen->mShadowMap.FogPlayerDirection, 16);
+		memcpy(&uniforms[FieldOffset["FogPlayerInner"]], &screen->mShadowMap.FogPlayerInner, sizeof(float));
+		int ready = (screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady && !screen->IsVulkan())
+			? int(screen->mShadowMap.ModelTileMask) : 0;
+		memcpy(&uniforms[FieldOffset["FogModelShadows"]], &ready, sizeof(ready));
+	}
+	if (Desc->FogLayer) for (int i = 0; i < 5; ++i)
+	{
+		float zero[4] = {};
+		auto &sm = screen->mShadowMap;
+		memcpy(&uniforms[FieldOffset[FStringf("FogLightPosition%d", i)]], sm.Enabled() ? sm.FogPositions[i] : zero, 16);
+		memcpy(&uniforms[FieldOffset[FStringf("FogLightColor%d", i)]], sm.Enabled() ? sm.FogColors[i] : zero, 16);
+	}
 	renderstate->Uniforms.Data = uniforms;
 }
 
@@ -1182,7 +1368,8 @@ void PPCustomShaderInstance::AddUniformField(size_t &offset, const FString &name
 	Fields.push_back({ chars, type, offset });
 	offset += fieldsize;
 
-	if (fieldsize != alignment) // Workaround for buggy OpenGL drivers that does not do std140 layout correctly for vec3
+	// Matrices can be larger than their alignment; only pad undersized fields.
+	if (fieldsize < alignment) // Workaround for buggy OpenGL drivers that does not do std140 layout correctly for vec3
 	{
 		name2 = std::make_unique<FString>(name + "_F39350FF12DE_padding");
 		chars = name2->GetChars();
@@ -1193,8 +1380,110 @@ void PPCustomShaderInstance::AddUniformField(size_t &offset, const FString &name
 }
 
 
+// Opt in: no volume collection, depth copy or shader draw while disabled.
+CVAR(Bool, gl_water, false, CVAR_ARCHIVE)
+CVAR(Float, gl_water_density, 0.012f, CVAR_ARCHIVE)
+// Script controls belong to the mod, rather than exposing engine CVars to
+// gameplay writes. Read by name each frame because mod definitions can reload.
+static float WaterControl(const char *name, float fallback=0.f)
+{
+ auto cvar=FindCVar(name,nullptr);
+ return cvar ? cvar->GetGenericRep(CVAR_Float).Float : fallback;
+}
+
+bool PPWater::Enabled() const
+{
+ return (gl_water || WaterControl("nr_water")>0.f) && !screen->IsVulkan();
+}
+
+void PPWater::SetVolumes(const std::vector<float> &data, int count, const FVector4 &camera)
+{
+ Uniforms.VolumeCount = count;
+ Uniforms.Camera = camera;
+ if (data != VolumeData)
+ {
+  VolumeData = data;
+  if (!data.empty())
+  {
+   std::shared_ptr<void> pixels(new float[data.size()], [](void *p) { delete[] static_cast<float*>(p); });
+   memcpy(pixels.get(), data.data(), data.size() * sizeof(float));
+   Volumes = { 4, int(data.size() / 4), PixelFormat::R32f, pixels };
+  }
+ }
+}
+
+// One dominant horizontal water plane per eye. Prefer the containing pool,
+// otherwise the closest footprint. Other heights retain the R1 SSR fallback.
+CVAR(Bool, gl_water_planar_reflect, true, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+
+bool PPWater::SelectReflectionPlane(float &height) const
+{
+ if (!Enabled() || !gl_water_planar_reflect) return false;
+ float best = 2048.f;
+ bool found = false;
+ for (size_t at=0; at+7<VolumeData.size(); )
+ {
+  int n=int(VolumeData[at]);
+  if (n<2 || at+4*(n+1)>VolumeData.size()) break;
+  const float *top=&VolumeData[at+4];
+  if (fabs(top[0])<.0001f && fabs(top[1]-1.f)<.0001f && fabs(top[2])<.0001f)
+  {
+   float h=-top[3], score=0.f;
+   if (Uniforms.Camera.Y>h+.1f)
+   {
+    for (int j=2;j<n;j++) {
+     const float *p=&VolumeData[at+4*(j+1)];
+     score=std::max(score,p[0]*Uniforms.Camera.X+p[2]*Uniforms.Camera.Z+p[3]);
+    }
+    score+=.001f*fabs(Uniforms.Camera.Y-h);
+    if (score<best) { best=score; height=h; found=true; }
+   }
+  }
+  at+=4*(n+1);
+ }
+ return found;
+}
+
+void PPWater::SetReflection(float height, const VSMatrix &projection, const VSMatrix &view)
+{
+ VSMatrix vp=projection;
+ vp.multMatrix(view);
+ vp.copy(Uniforms.ReflectionViewProjection);
+ Uniforms.ReflectionPlane=FVector4(height,1.f,0.f,0.f);
+}
+
+void PPWater::Render(PPRenderState *state)
+{
+ if (!Enabled() || !Uniforms.VolumeCount) return;
+ hw_postprocess.customShaders.DepthInverseViewProjection.copy(Uniforms.InverseViewProjection);
+ VSMatrix forward;
+ hw_postprocess.customShaders.DepthInverseViewProjection.inverseMatrix(forward);
+ forward.copy(Uniforms.ViewProjection);
+ Uniforms.BigThingPosRadius=FVector4(WaterControl("nr_water_effect_x"),WaterControl("nr_water_effect_z"),WaterControl("nr_water_effect_y"),78.4f);
+ Uniforms.WaterDriftParams=FVector4(WaterControl("nr_water_advection_x",.480f),WaterControl("nr_water_advection_z",-.256f),WaterControl("nr_water_advection_y",-.320f),FindCVar("nr_water_advection_x",nullptr)?1.f:0.f);
+ Uniforms.EffectParams=FVector4(clamp(WaterControl("nr_water_effect_strength"),0.f,1.f),0.f,0.f,0.f);
+
+ Uniforms.Density = clamp(float(gl_water_density), 0.0f, 0.1f);
+ auto scale = screen->SceneScale();
+ auto offset = screen->SceneOffset();
+ Uniforms.DepthViewport = FVector4(scale.X, scale.Y, offset.X, offset.Y);
+ state->Clear();
+ state->Shader = &Shader;
+ state->Uniforms.Set(Uniforms);
+ state->Viewport = screen->mScreenViewport;
+ state->SetInputCurrent(0);
+ state->SetInputTexture(1, &hw_postprocess.customShaders.DepthTexture);
+ state->SetInputTexture(2, &Volumes);
+ state->SetInputTexture(3, &Reflection, PPFilterMode::Linear);
+ state->SetOutputNext();
+ state->SetNoBlend();
+ state->Draw();
+}
+
 void Postprocess::Pass1(PPRenderState* state, int fixedcm, int sceneWidth, int sceneHeight)
 {
+	customShaders.ResolveDepth(state);
+	water.Render(state);
 	exposure.Render(state, sceneWidth, sceneHeight);
 	customShaders.Run(state, "beforebloom");
 	bloom.RenderBloom(state, sceneWidth, sceneHeight, fixedcm);

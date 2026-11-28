@@ -223,6 +223,8 @@ public:
 	// Returns true if running fullscreen.
 	virtual bool IsFullscreen () = 0;
 	virtual void ToggleFullscreen(bool yes) {}
+	// Reveal a prepared backbuffer without changing window mode or stacking.
+	virtual void ShowLoadingScreen() {}
 
 	// Changes the vsync setting, if supported by the device.
 	virtual void SetVSync (bool vsync);
@@ -263,6 +265,9 @@ public:
 	virtual void FirstEye() {}
 	virtual void NextEye(int eyecount) {}
 	virtual void SetSceneRenderTarget(bool useSSAO) {}
+	// Preserve depth before a HUD model replaces the main scene depth buffer.
+	virtual void ResolveSceneDepth(bool useSSAO) {}
+	virtual void CaptureWaterReflection(int width, int height) {}
 	virtual void UpdateShadowMap() {}
 	virtual void WaitForCommands(bool finish) {}
 	virtual void SetSaveBuffers(bool yes) {}

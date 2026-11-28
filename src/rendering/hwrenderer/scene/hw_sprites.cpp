@@ -64,6 +64,7 @@ EXTERN_CVAR(Bool, r_debug_disable_vis_filter)
 EXTERN_CVAR(Float, transsouls)
 EXTERN_CVAR(Float, r_actorspriteshadowalpha)
 EXTERN_CVAR(Float, r_actorspriteshadowfadeheight)
+EXTERN_CVAR(Bool, gl_light_shadowmap_models)
 
 //==========================================================================
 //
@@ -305,13 +306,7 @@ void HWSprite::DrawSprite(HWDrawInfo *di, FRenderState &state, bool translucent)
 					state.SetDynLight(probe->Red, probe->Green, probe->Blue);
 			}
 
-			if(actor && (actor->flags9 & MF9_DECOUPLEDANIMATIONS))
-			{
-				IFVIRTUALPTR(actor, AActor, AnimateBones)
-				{
-					CallVM<void>(func, actor, di->Viewpoint.TicFrac);
-				}
-			}
+			if (actor) AnimateModelBones(actor, di->Viewpoint.TicFrac);
 
 			FHWModelRenderer renderer(di, state, dynlightindex);
 			RenderModel(&renderer, x, y, z, modelframe, actor, Net_ModifyObjectFrac(actor, di->Viewpoint.TicFrac));
@@ -329,7 +324,7 @@ void HWSprite::DrawSprite(HWDrawInfo *di, FRenderState &state, bool translucent)
 		state.EnableBrightmap(true);
 		state.SetRenderStyle(STYLE_Translucent);
 		state.SetTextureMode(TM_NORMAL);
-		if (actor != nullptr && (actor->renderflags & RF_SPRITETYPEMASK) == RF_FLATSPRITE)
+		if (ModelContact || (actor != nullptr && (actor->renderflags & RF_SPRITETYPEMASK) == RF_FLATSPRITE))
 		{
 			state.ClearDepthBias();
 		}
@@ -366,6 +361,17 @@ void HandleSpriteOffsets(Matrix3x4 *mat, const FRotator *HW, FVector2 *offset, b
 
 bool HWSprite::CalculateVertices(HWDrawInfo* di, FVector3* v, DVector3* vp)
 {
+	if (ModelContact)
+	{
+		// A floor-conforming contact patch, independent of placeholder sprite
+		// dimensions and camera orientation. No mutation of actor render flags.
+		const float px[4] = {x1, x2, x1, x2};
+		const float py[4] = {y1, y1, y2, y2};
+		float floorOffset = z-actor->Sector->floorplane.ZatPoint(x,y);
+		for (int i = 0; i < 4; ++i)
+			v[i] = FVector3(px[i], actor->Sector->floorplane.ZatPoint(px[i],py[i])+floorOffset+.2f, py[i]);
+		return true;
+	}
 	float pixelstretch = di->Level->pixelstretch;
 
 	FVector3 center = FVector3((x1 + x2) * 0.5, (y1 + y2) * 0.5, (z1 + z2) * 0.5);
@@ -796,6 +802,7 @@ void HWSprite::PerformSpriteClipAdjustment(AActor *thing, const DVector2 &thingp
 
 void HWSprite::Process(HWDrawInfo *di, AActor* thing, sector_t * sector, area_t in_area, int thruportal, bool isSpriteShadow)
 {
+	ModelContact = false;
 	sector_t rs;
 	sector_t * rendersector;
 
@@ -959,6 +966,30 @@ void HWSprite::Process(HWDrawInfo *di, AActor* thing, sector_t * sector, area_t 
 	// don't bother drawing sprite shadows if this is a model (it will never look right)
 	if (modelframe && isSpriteShadow)
 	{
+		if (gl_light_shadowmap_models && !screen->IsVulkan())
+		{
+			// Native sprite shadows skip models; supply a small radial contact
+			// fallback even when no eligible practical light reaches the model.
+			texture = TexMan.GetGameTexture(TexMan.CheckForTexture("graphics/model-contact.png", ETextureType::MiscPatch));
+			if (!texture) return;
+			ModelContact = true;
+			modelframe = nullptr;
+			actor = thing; particle = nullptr; lightlist = nullptr;
+			modelframeflags = 0; OverrideShader = -1; translation = NO_TRANSLATION;
+			index = -1; offx = offy = 0;
+			RenderStyle = STYLE_Stencil;
+			ThingColor = MAKEARGB(255,0,0,0);
+			Colormap = rendersector->Colormap;
+			fullbright = true; lightlevel = 255; foglevel = rendersector->lightlevel;
+			hw_styleflags = STYLEHW_NoAlphaTest;
+			float radius = clamp(float(thing->radius), 4.f, 48.f);
+			x1 = x-radius; x2 = x+radius; y1 = y-radius; y2 = y+radius; z1 = z2 = z;
+			ul = vt = 0; ur = vb = 1;
+			trans = .25f*float(alpha)*clamp(1.f-float(thingpos.Z-thing->floorz)/24.f,0.f,1.f);
+			depth = float((x-vp.Pos.X)*vp.TanCos+(y-vp.Pos.Y)*vp.TanSin);
+			Angles = {};
+			if (trans > 0) PutSprite(di, true);
+		}
 		return;
 	}
 	if (!modelframe)
@@ -1468,6 +1499,7 @@ void HWSprite::Process(HWDrawInfo *di, AActor* thing, sector_t * sector, area_t 
 
 void HWSprite::ProcessParticle(HWDrawInfo *di, particle_t *particle, sector_t *sector, DVisualThinker *spr)//, int shade, int fakeside)
 {
+	ModelContact = false;
 	if (!particle || particle->alpha <= 0)
 		return;
 
@@ -1804,7 +1836,7 @@ void HWDrawInfo::ProcessActorsInPortal(FLinePortalSpan *glport, area_t in_area)
 					HWSprite spr;
 
 					// [Nash] draw sprite shadow
-					if (R_ShouldDrawSpriteShadow(th))
+					if (R_ShouldDrawSpriteShadow(th) || ShouldDrawModelContactShadow(th))
 					{
 						spr.Process(this, th, hw_FakeFlat(th->Sector, in_area, false, &fakesector), in_area, 2, true);
 					}

@@ -194,4 +194,7 @@ inline bool V_IsTrueColor()
 
 bool CheckCheatmode(bool printmsg = true, bool sponly = false);
 
+// Present the approved title art in the existing framebuffer during blocking loads.
+void D_ShowLoadingCard(const char *phase, bool revealWindow = false);
+
 #endif

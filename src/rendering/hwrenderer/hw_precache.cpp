@@ -88,23 +88,27 @@ static void PrecacheSprite(FGameTexture *tex, SpriteHits &hits)
 
 void hw_PrecacheTexture(uint8_t *texhitlist, TMap<PClassActor*, bool> &actorhitlist)
 {
+	static bool firstPrecache = true;
 	TMap<FTexture*, bool> allTextures;
 	TArray<FTexture*> layers;
 
 	// First collect the potential max. texture set
 	for (int i = 1; i < TexMan.NumTextures(); i++)
 	{
-		auto gametex = TexMan.GameByIndex(i);
-		if (gametex && gametex->isValid() &&
-			gametex->GetTexture()->GetImage() &&	// only image textures are subject to precaching
-			gametex->GetUseType() != ETextureType::FontChar &&	// We do not want to delete font characters here as they are very likely to be needed constantly.
-			gametex->GetUseType() < ETextureType::Special)		// Any texture marked as 'special' is also out.
+		if (!firstPrecache)
 		{
-			gametex->GetLayers(layers);
-			for (auto layer : layers)
+			auto gametex = TexMan.GameByIndex(i);
+			if (gametex && gametex->isValid() &&
+				gametex->GetTexture()->GetImage() &&	// only image textures are subject to precaching
+				gametex->GetUseType() != ETextureType::FontChar &&	// We do not want to delete font characters here as they are very likely to be needed constantly.
+				gametex->GetUseType() < ETextureType::Special)		// Any texture marked as 'special' is also out.
 			{
-				allTextures.Insert(layer, true);
-				layer->CleanPrecacheMarker();
+				gametex->GetLayers(layers);
+				for (auto layer : layers)
+				{
+					allTextures.Insert(layer, true);
+					layer->CleanPrecacheMarker();
+				}
 			}
 		}
 
@@ -143,31 +147,42 @@ void hw_PrecacheTexture(uint8_t *texhitlist, TMap<PClassActor*, bool> &actorhitl
 	while (it.NextPair(pair))
 	{
 		PClassActor *cls = pair->Key;
-		auto remap = GPalette.TranslationToTable(GetDefaultByType(cls)->Translation.index());
+		auto defaultActor = GetDefaultByType(cls);
+		auto remap = GPalette.TranslationToTable(defaultActor->Translation.index());
 		int gltrans = remap == nullptr ? 0 : remap->Index;
+		bool isDecoupled = !!(defaultActor->flags9 & MF9_DECOUPLEDANIMATIONS);
+		bool staticSpawnOnly = (cls->GetStateCount() > 1 &&
+			cls->GetStates()[0].GetTics() == -1 &&
+			cls->GetStates()[0].GetNextState() == nullptr);
+		unsigned stateLimit = staticSpawnOnly ? 1u : cls->GetStateCount();
 
-		for (unsigned i = 0; i < cls->GetStateCount(); i++)
+		for (unsigned i = 0; i < stateLimit; i++)
 		{
 			auto &state = cls->GetStates()[i];
-			spritelist[state.sprite].Insert(gltrans, true);
 			FSpriteModelFrame * smf = FindModelFrame(cls, state.sprite, state.Frame, false);
 			if (smf != NULL)
 			{
-				for (int i = 0; i < smf->modelsAmount; i++)
+				for (int j = 0; j < smf->modelsAmount; j++)
 				{
-					if (smf->skinIDs[i].isValid())
+					if (!isDecoupled && smf->modelframes[j] < 0)
+						continue;
+					if (smf->skinIDs[j].isValid())
 					{
-						texhitlist[smf->skinIDs[i].GetIndex()] |= FTextureManager::HIT_Flat;
+						texhitlist[smf->skinIDs[j].GetIndex()] |= FTextureManager::HIT_Flat;
 					}
-					else if (smf->modelIDs[i] != -1)
+					else if (smf->modelIDs[j] != -1)
 					{
-						Models[smf->modelIDs[i]]->AddSkins(texhitlist, (unsigned)(i * MD3_MAX_SURFACES) < smf->surfaceskinIDs.Size()? &smf->surfaceskinIDs[i * MD3_MAX_SURFACES] : nullptr);
+						Models[smf->modelIDs[j]]->AddSkins(texhitlist, (unsigned)(j * MD3_MAX_SURFACES) < smf->surfaceskinIDs.Size()? &smf->surfaceskinIDs[j * MD3_MAX_SURFACES] : nullptr);
 					}
-					if (smf->modelIDs[i] != -1)
+					if (smf->modelIDs[j] != -1)
 					{
-						modellist[smf->modelIDs[i]] = 1;
+						modellist[smf->modelIDs[j]] = 1;
 					}
 				}
+			}
+			else
+			{
+				spritelist[state.sprite].Insert(gltrans, true);
 			}
 		}
 	}
@@ -250,12 +265,16 @@ void hw_PrecacheTexture(uint8_t *texhitlist, TMap<PClassActor*, bool> &actorhitl
 	}
 
 	// delete unused hardware textures (i.e. those which didn't get referenced by any material in the cache list.)
-	decltype(allTextures)::Iterator ita(allTextures);
-	decltype(allTextures)::Pair* paira;
-	while (ita.NextPair(paira))
+	if (!firstPrecache)
 	{
-		paira->Key->CleanUnused();
+		decltype(allTextures)::Iterator ita(allTextures);
+		decltype(allTextures)::Pair* paira;
+		while (ita.NextPair(paira))
+		{
+			paira->Key->CleanUnused();
+		}
 	}
+	firstPrecache = false;
 
 	if (gl_precache)
 	{

@@ -229,6 +229,13 @@ class FShader
 	unsigned int hVertProg;
 	unsigned int hFragProg;
 	FName mName;
+	bool mHasModelShadows = false;
+	int mModelShadowEnabled = -1;
+	int mModelShadowPositions = -1;
+	int mModelShadowRows = -1;
+	int mModelShadowWeights = -1;
+	int mModelShadowLastEnabled = 0;
+	unsigned int mModelShadowVersion = ~0u;
 
 	FBufferedUniform1f muDesaturation;
 	FBufferedUniform1i muFogEnabled;
@@ -237,6 +244,7 @@ class FShader
 	FBufferedUniform2f muClipSplit;
 	FBufferedUniform1i muLightIndex;
 	FBufferedUniform1i muBoneIndexBase;
+	FBufferedUniform1i muModelFeatures;
 	FBufferedUniformPE muFogColor;
 	FBufferedUniform4f muDynLightColor;
 	FBufferedUniformPE muObjectColor;
@@ -258,6 +266,7 @@ class FShader
 	FBufferedUniform1f muAlphaThreshold;
 	FBufferedUniform2f muSpecularMaterial;
 	FBufferedUniform1f muTimer;
+    FBufferedUniform4f muNrPlateRoom, muNrPlateTint;
 #ifdef NPOT_EMULATION
 	FBufferedUniform2f muNpotEmulation;
 #endif
@@ -274,16 +283,32 @@ class FShader
 	int currentfixedcolormap = 0;
 	bool currentTextureMatrixState = true;// by setting the matrix state to 'true' it is guaranteed to be set the first time the render state gets applied.
 	bool currentModelMatrixState = true;
+	bool hasCachedModelMatrix = false;
+	float lastModelMatrix[16] = {};
+
+	struct PendingLoadState
+	{
+		FString name;
+		FString vp_comb;
+		FString fp_comb;
+		TArray<FString> filenames_for_error;
+		bool linkedFromBinary = false;
+		bool lightbuffertype = false;
+	};
+	PendingLoadState *mPending = nullptr;
 
 public:
-	FShader(const char *name)
-		: mName(name)
+	FShader(const char *name, bool modelShadows = false)
+		: mName(name), mHasModelShadows(modelShadows)
 	{
 		hShader = hVertProg = hFragProg = 0;
 	}
 
 	~FShader();
 
+	bool StartLoad(const char * name, const char * vert_prog_lump, const char * fragprog, const char * fragprog2, const char * light_fragprog, const char *defines);
+	bool FinishLoad();
+	bool IsPending() const { return mPending != nullptr; }
 	bool Load(const char * name, const char * vert_prog_lump, const char * fragprog, const char * fragprog2, const char * light_fragprog, const char *defines);
 
 	bool Bind();
@@ -303,6 +328,9 @@ public:
 
 	FShader *BindEffect(int effect, EPassType passType);
 	FShader *Get(unsigned int eff, bool alphateston, EPassType passType);
+	void EnsureMaterialShader(unsigned int eff, EPassType passType);
+	void QueueMaterialShader(unsigned int eff, EPassType passType);
+	void FinishQueuedShaders();
 
 	void SetActiveShader(FShader *sh);
 	bool CompileNextShader();
@@ -310,6 +338,9 @@ private:
 
 	FShader *mActiveShader = nullptr;
 	TArray<FShaderCollection*> mPassShaders;
+	TArray<FShaderCollection*> mModelPassShaders;
+	FShaderCollection *GetCollection(EPassType passType);
+	int mBootstrapStep = 0;
 	int mCompilePass = 0;
 
 	friend class FShader;
@@ -318,30 +349,41 @@ private:
 class FShaderCollection
 {
 	TArray<FShader*> mMaterialShaders;
-	TArray<FShader*> mMaterialShadersNAT;
 	FShader *mEffectShaders[MAX_EFFECTS];
 	int mCompileState = 0, mCompileIndex = 0;
 	EPassType mPassType;
+	bool mModelShadows = false;
 
+	bool mHasPending = false;
 	void Clean();
+	void EnsureMaterialSize();
+	FShader *StartCompile(const char *ShaderName, const char *ShaderPath, const char *LightModePath, const char *shaderdefines, bool usediscard, EPassType passType);
+	FShader *CompileMaterialShader(unsigned int eff);
+	FShader *CompileEffectShader(int effect);
 
 public:
-	FShaderCollection(EPassType passType);
+	FShaderCollection(EPassType passType, bool modelShadows = false);
 	~FShaderCollection();
 	FShader *Compile(const char *ShaderName, const char *ShaderPath, const char *LightModePath, const char *shaderdefines, bool usediscard, EPassType passType);
+	void QueueMaterialShader(unsigned int eff);
+	void FinishQueuedShaders();
 	int Find(const char *mame);
 	bool CompileNextShader();
 	FShader *BindEffect(int effect);
 
 	FShader *Get(unsigned int eff, bool alphateston)
 	{
-		// indices 0-2 match the warping modes, 3 no texture, the following are custom
-		if (!alphateston && eff < SHADER_NoTexture && mCompileState == -1)
-		{
-			return mMaterialShadersNAT[eff];	// Non-alphatest shaders are only created for default, warp1+2 and brightmap. The rest won't get used anyway
-		}
+		EnsureMaterialSize();
 		if (eff < mMaterialShaders.Size())
 		{
+			if (mMaterialShaders[eff] == NULL)
+			{
+				CompileMaterialShader(eff);
+			}
+			else if (mMaterialShaders[eff]->IsPending())
+			{
+				FinishQueuedShaders();
+			}
 			return mMaterialShaders[eff];
 		}
 		return NULL;

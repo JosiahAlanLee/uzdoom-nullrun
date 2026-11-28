@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "gl_load.h"
+#include "modelrenderer.h"
+#include <memory>
+
+class AActor;
+class IShadowMap;
+class FModelVertexBuffer;
+
+int ModelShadowFaceSize();
+float ModelShadowBias();
+
+namespace OpenGLRenderer
+{
+class FShaderProgram;
+
+// Experimental depth atlas for the four room lights and reserved player lamp.
+// All meshes are submitted once, then replayed into six faces per light.
+class FGLModelShadowMap : public FModelRenderer
+{
+public:
+	~FGLModelShadowMap();
+	void Update(IShadowMap &shadowMap);
+	void BindTexture(int unit);
+	bool Ready = false;
+	unsigned int Version = 0;
+
+	ModelRendererType GetType() const override { return GLModelRendererType; }
+	void BeginDrawModel(FRenderStyle, int, const VSMatrix &matrix, bool) override { Matrix = matrix; }
+	void EndDrawModel(FRenderStyle, int) override {}
+	IModelVertexBuffer *CreateVertexBuffer(bool indexed, bool singleframe) override;
+	VSMatrix GetViewToWorldMatrix() override;
+	void BeginDrawHUDModel(FRenderStyle, const VSMatrix &, bool, int) override {}
+	void EndDrawHUDModel(FRenderStyle, int) override {}
+	void SetInterpolation(double interpolation) override { Interpolation = float(interpolation); }
+	void SetMaterial(FGameTexture *, bool, FTranslationID) override {}
+	void DrawArrays(int start, int count) override;
+	void DrawElements(int count, size_t offset) override;
+	void SetupFrame(FModel *, unsigned, unsigned, unsigned, int) override;
+
+private:
+	struct Draw
+	{
+		FModelVertexBuffer *Buffer;
+		VSMatrix Matrix;
+		int Frame1, Frame2, BoneBase;
+		float Interpolation;
+		int Start, Count;
+		bool Indexed;
+		AActor *Actor;
+		bool HasBounds;
+		float BoundsMin[3];
+		float BoundsMax[3];
+		uint32_t TileMask;
+	};
+	void Initialize();
+	struct { GLint ModelDQS, LightPosition, LightRadius, Face, ObjectToWorld, BoneBase, Interpolation; } Uniform;
+	GLuint Texture = 0, Depth = 0, Framebuffer = 0, VAO = 0;
+	std::unique_ptr<FShaderProgram> Shader;
+	TArray<Draw> Draws;
+	FModelVertexBuffer *Buffer = nullptr;
+	VSMatrix Matrix;
+	int Frame1 = 0, Frame2 = 0, BoneBase = -1;
+	float Interpolation = 0;
+	AActor *Actor = nullptr;
+	bool HasBounds = false;
+	float BoundsMin[3] = { 0.0f, 0.0f, 0.0f };
+	float BoundsMax[3] = { 0.0f, 0.0f, 0.0f };
+	uint32_t mClearedTileMask = 0;
+};
+}

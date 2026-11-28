@@ -1,0 +1,93 @@
+version "4.14"
+class SurfacePistol : Pistol
+{
+    Default { Weapon.SelectionOrder 1; }
+    action void FireSurface()
+    {
+        A_StartSound("weapons/pistol",CHAN_WEAPON);
+        // The trace and actual hitscan use the same origin and direction.
+        // No random spread, autoaim, muzzle flashing or automatic seed injection.
+        double z=player.ViewHeight;
+        LineAttack(angle,2048,pitch,5,'Hitscan',"BulletPuff",LAF_OVERRIDEZ,null,z);
+        FLineTraceData hit;
+        if(LineTrace(angle,2048,pitch,0,z,0,0,hit) && hit.HitType==FLineTraceData.TRACE_HitWall && hit.Hit3DFloor==null)
+        {
+            let [ok,uv]=SimTexture.WallUV(hit.HitLine,hit.LineSide,hit.HitLocation,hit.LinePart);
+            string name=TexMan.GetName(hit.HitTexture);
+            if(ok && SimTexture.Seed(name,uv.x,uv.y,.025,0,1))
+                Console.Printf("SURFACE_HIT %s uv=(%.6f,%.6f) xyz=(%.2f,%.2f,%.2f)",name,uv.x,uv.y,hit.HitLocation.x,hit.HitLocation.y,hit.HitLocation.z);
+        }
+    }
+    States
+    {
+    Fire:
+        PISG A 4;
+        PISG B 6 FireSurface;
+        PISG C 4;
+        PISG B 5 A_ReFire;
+        Goto Ready;
+    }
+}
+class SurfacePlayer : DoomPlayer
+{
+    Default
+    {
+        Player.StartItem "SurfacePistol";
+        Player.StartItem "Clip",200;
+        Player.WeaponSlot 2,"SurfacePistol";
+    }
+    override void Tick()
+    {
+        Super.Tick();
+        if(player && (level.time%3)==0 && Vel.LengthSquared()>1 && pos.z<=floorz+1)
+        {
+            // Test map: unrotated, unscaled 512-unit floor. Not a generic flat-UV API.
+            SimTexture.Seed("LSLUDGE",pos.x/512,-pos.y/512,.065,0,.85);
+        }
+    }
+}
+// Test-map console hooks exercise controls without adding engine console hacks.
+// No hook seeds state; damage still comes only from actual Mouse1 shots.
+class SurfaceControls : EventHandler
+{
+    void CheckUV(Line wall,int side,Vector3 pos,int part,Vector2 expected,string label)
+    {
+        let [ok,uv]=SimTexture.WallUV(wall,side,pos,part);
+        Console.Printf("SURFACE_UV %s ok=%d uv=(%.8f,%.8f) expected=(%.8f,%.8f)",label,ok && Abs(uv.x-expected.x)<.000001 && Abs(uv.y-expected.y)<.000001,uv.x,uv.y,expected.x,expected.y);
+    }
+    override void NetworkProcess(ConsoleEvent e)
+    {
+        if(e.Name=="surface_uvtest")
+        {
+            let wall=level.Lines[1]; let side=wall.sidedef[0];
+            CheckUV(wall,0,(0,384,128),1,(.5,.5),"plain");
+            side.SetTextureXScale(1,2);side.SetTextureYScale(1,2);
+            side.SetTextureXOffset(1,32);side.SetTextureYOffset(1,16);
+            CheckUV(wall,0,(0,384,128),1,(1.0625,1.0625),"scaled-offset");
+            side.SetTextureXScale(1,-1);side.SetTextureYScale(1,-1);
+            CheckUV(wall,0,(0,384,128),1,(-.5625,-.5625),"negative-scale");
+            side.SetTextureXOffset(1,0);side.SetTextureYOffset(1,0);
+            side.SetTextureXScale(1,1);side.SetTextureYScale(1,1);
+            let divider=level.Lines[10];
+            CheckUV(divider,0,(1152,0,128),1,(.25,.25),"middle-front");
+            CheckUV(divider,1,(1152,0,128),1,(.75,.25),"middle-back");
+            CheckUV(divider,0,(1280,0,220),0,(.5,.890625),"upper-pegged");
+            CheckUV(divider,0,(1280,0,32),2,(.5,.125),"lower-unpegged");
+            uint flags=divider.flags; divider.flags|=Line.ML_DONTPEGTOP|Line.ML_DONTPEGBOTTOM;
+            CheckUV(divider,0,(1280,0,220),0,(.5,.140625),"upper-unpegged");
+            CheckUV(divider,0,(1280,0,32),2,(.5,1.875),"lower-pegged");
+            divider.flags=flags;
+            let [valid,unused]=SimTexture.WallUV(wall,1,(0,384,128),1);
+            Console.Printf("SURFACE_UV missing-side ok=%d",!valid);
+            Console.Printf("SURFACE_INVALID ok=%d",!SimTexture.Seed("missing",.5,.5,.1,0,1) && !SimTexture.Seed("LPLASTER",.5,.5,-1,0,1) && !SimTexture.SetParam("LPLASTER","missing",1) && !SimTexture.Pause("missing",true));
+        }
+        if(e.Name=="surface_pause")
+        {
+            bool a=SimTexture.Pause("LPLASTER",e.Args[0]!=0);
+            bool b=SimTexture.Pause("LSLUDGE",e.Args[0]!=0);
+            Console.Printf("SURFACE_PAUSE %d ok=%d",e.Args[0],a&&b);
+        }
+        if(e.Name=="surface_width")
+            Console.Printf("SURFACE_PARAM ok=%d",SimTexture.SetParam("LPLASTER","width",e.Args[0]/1000.));
+    }
+}

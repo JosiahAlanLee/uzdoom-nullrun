@@ -34,6 +34,7 @@
 #include "hw_cvars.h"
 #include "gl_debug.h"
 #include "gl_renderer.h"
+#include "gl_modelshadow.h"
 #include "gl_renderstate.h"
 #include "gl_renderbuffers.h"
 #include "gl_shaderprogram.h"
@@ -110,6 +111,7 @@ FGLRenderer::~FGLRenderer()
 	if (mPresent3dColumnShader) delete mPresent3dColumnShader;
 	if (mPresent3dRowShader) delete mPresent3dRowShader;
 	if (mShadowMapShader) delete mShadowMapShader;
+	if (mModelShadowMap) delete mModelShadowMap;
 }
 
 //===========================================================================
