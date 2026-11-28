@@ -298,6 +298,8 @@ class Actor : Thinker native
 	native int activationtype;
 	native int lastbump;
 	native int DesignatedTeam;
+	native Vector3 SoundRoutePos;	// Null Run: see actor.h
+	native bool SoundRouteOn;
 	native Actor BlockingMobj;
 	native Line BlockingLine;
 	native Line MovementBlockingLine;

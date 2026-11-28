@@ -1076,7 +1076,8 @@ void DoomSoundEngine::CalcPosVel(int type, const void* source, const float pt[3]
 				if (actor != nullptr)
 				{
 					DVector2 disp = primaryLevel->Displacements.getOffset(pgroup, actor->Sector->PortalGroup);
-					DVector3 posi = actor->Pos() - disp;
+					// Null Run (Claude 11-26): a script may route this actor's sounds through the door graph (heard from a doorway, as far away as the walking route).
+					DVector3 posi = (actor->SoundRouteOn ? actor->SoundRoutePos : actor->Pos()) - disp;
 					*pos = { (float)posi.X, (float)posi.Z, (float)posi.Y };
 					if (vel)
 					{
