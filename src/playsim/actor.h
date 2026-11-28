@@ -1305,6 +1305,8 @@ public:
 	FString *		Tag;			// Strife's tag name.
 	int				DesignatedTeam;	// Allow for friendly fire cacluations to be done on non-players.
 	int				friendlyseeblocks;	// allow to override friendly search distance calculation
+	DVector3		SoundRoutePos = { 0, 0, 0 };	// Null Run (Claude 11-26): where this actor's sounds are heard from while SoundRouteOn (sound routed through the door graph). Not saved; scripts refresh it.
+	bool			SoundRouteOn = false;
 
 	TObjPtr<AActor*> BlockingMobj;	// Actor that blocked the last move
 	line_t			*BlockingLine;	// Line that blocked the last move
