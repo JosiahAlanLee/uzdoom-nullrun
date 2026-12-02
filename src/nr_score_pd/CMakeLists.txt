@@ -31,5 +31,8 @@ add_library(nr_heavy_dsp STATIC ${NR_HV_SOURCES} ../nr_heavy_dsp.cpp)
 target_include_directories(nr_heavy_dsp PUBLIC ${NR_HV_INCLUDES} "${CMAKE_CURRENT_SOURCE_DIR}/..")
 # Pd's native 64-sample scheduling is the comparison reference.
 target_compile_definitions(nr_heavy_dsp PUBLIC HV_SIMD_NONE=1)
+if(UNIX)
+ target_link_libraries(nr_heavy_dsp PUBLIC ${CMAKE_DL_LIBS})
+endif()
 add_executable(nr_heavy_render ../../tools/heavy-score-r1/render.cpp)
 target_link_libraries(nr_heavy_render PRIVATE nr_heavy_dsp)
