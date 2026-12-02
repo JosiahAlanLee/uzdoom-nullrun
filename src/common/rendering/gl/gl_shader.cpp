@@ -466,6 +466,8 @@ bool FShader::StartLoad(const char * name, const char * vert_prog_lump, const ch
 		uniform float timer;
         uniform vec4 nrPlateRoom;
         uniform vec4 nrPlateTint;
+		uniform vec4 uFlipbook;
+		uniform vec4 uMaterialParams;
 
 		// material types
 		#if defined(SPECULAR)
@@ -845,6 +847,8 @@ bool FShader::FinishLoad()
 	muTimer.Init(hShader, "timer");
     muNrPlateRoom.Init(hShader,"nrPlateRoom");
     muNrPlateTint.Init(hShader,"nrPlateTint");
+	muFlipbook.Init(hShader, "uFlipbook");
+	muMaterialParams.Init(hShader, "uMaterialParams");
 
 	lights_index = glGetUniformLocation(hShader, "lights");
 	modelmatrix_index = glGetUniformLocation(hShader, "ModelMatrix");

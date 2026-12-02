@@ -217,8 +217,11 @@ struct StreamData
 
 	FVector4 uDetailParms;
 	FVector4 uNpotEmulation;
-	FVector4 nrPlateRoom, nrPlateTint, padding3;
+	FVector4 nrPlateRoom, nrPlateTint;
+	FVector4 uFlipbook;
+	FVector4 uMaterialParams;
 };
+static_assert(sizeof(StreamData) % 16 == 0, "StreamData must be 16-byte aligned for std140 UBOs");
 
 class FRenderState
 {
@@ -320,6 +323,8 @@ public:
 		mStreamData.uSplitBottomPlane = { 0.0f, 0.0f, 0.0f, 0.0f };
 		mStreamData.uDynLightColor = { 0.0f, 0.0f, 0.0f, 1.0f };
 		mStreamData.uDetailParms = { 0.0f, 0.0f, 0.0f, 0.0f };
+		mStreamData.uFlipbook = { 0.0f, 0.0f, 0.0f, 0.0f };
+		mStreamData.uMaterialParams = { 0.0f, 0.0f, 0.0f, 0.0f };
 #ifdef NPOT_EMULATION
 		mStreamData.uNpotEmulation = { 0,0,0,0 };
 #endif
@@ -700,6 +705,16 @@ public:
 		auto ptrs = buffer->GetBufferObjects();
 		SetVertexBuffer(ptrs.first, 0, 0);
 		SetIndexBuffer(ptrs.second);
+	}
+
+	void SetMaterialParams(float x, float y, float z, float w)
+	{
+		mStreamData.uMaterialParams = { x, y, z, w };
+	}
+
+	void SetMaterialParams(const FVector4& params)
+	{
+		mStreamData.uMaterialParams = params;
 	}
 
 	void SetInterpolationFactor(float fac)

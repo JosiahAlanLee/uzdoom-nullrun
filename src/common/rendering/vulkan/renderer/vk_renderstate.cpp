@@ -347,10 +347,15 @@ void VkRenderState::ApplyStreamData()
 
 
     mStreamData.nrPlateRoom = {0,0,0,0}; mStreamData.nrPlateTint = {0,0,0,0};
+    mStreamData.uFlipbook = {0,0,0,0};
     if (mMaterial.mMaterial && mMaterial.mMaterial->Source()) {
         const float *p = mMaterial.mMaterial->Source()->GetNrPlate();
         mStreamData.nrPlateRoom = {p[0],p[1],p[2],p[3]};
         mStreamData.nrPlateTint = {p[4],0,0,0};
+        if (mTextureEnabled) {
+            const float *fb = mMaterial.mMaterial->Source()->GetFlipbook();
+            mStreamData.uFlipbook = {fb[0],fb[1],fb[2],fb[3]};
+        }
     }
 
 	if (!mStreamBufferWriter.Write(mStreamData))

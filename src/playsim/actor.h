@@ -1192,6 +1192,7 @@ public:
 	double			Speed;
 	double			FloatSpeed;
 	TObjPtr<DActorModelData*>		modelData;
+	FVector4		MaterialParams = { 0.f, 0.f, 0.f, 0.f };
 
 // interaction info
 	FBlockNode		*BlockNode;			// links in blocks (if needed)

@@ -135,6 +135,14 @@ bool FGLRenderState::ApplyShader()
 
     activeShader->muNrPlateRoom.Set(&mStreamData.nrPlateRoom.X);
     activeShader->muNrPlateTint.Set(&mStreamData.nrPlateTint.X);
+	mStreamData.uFlipbook = { 0.0f, 0.0f, 0.0f, 0.0f };
+	if (mTextureEnabled && mMaterial.mMaterial && mMaterial.mMaterial->Source())
+	{
+		const float *fb = mMaterial.mMaterial->Source()->GetFlipbook();
+		mStreamData.uFlipbook = { fb[0], fb[1], fb[2], fb[3] };
+	}
+	activeShader->muFlipbook.Set(&mStreamData.uFlipbook.X);
+	activeShader->muMaterialParams.Set(&mStreamData.uMaterialParams.X);
 	activeShader->muTimer.Set((double)(screen->FrameTime - firstFrame) * (double)mShaderTimer / 1000.);
 	activeShader->muAlphaThreshold.Set(mAlphaThreshold);
 	activeShader->muModelFeatures.Set(mModelMatrixEnabled ? ((gl_model_dqs ? 1 : 0) | (gl_model_readability ? 2 : 0)) : 0);

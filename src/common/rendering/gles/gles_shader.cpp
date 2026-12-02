@@ -349,6 +349,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump_, const char *
 
 		// timer data
 		uniform float timer;
+		uniform vec4 uFlipbook;
+		uniform vec4 uMaterialParams;
 
 		// material types
 		#if defined(SPECULAR)
@@ -609,6 +611,8 @@ bool FShader::Load(const char * name, const char * vert_prog_lump_, const char *
 	shaderData->muTextureModulateColor.Init(shaderData->hShader, "uTextureModulateColor");
 	shaderData->muTextureBlendColor.Init(shaderData->hShader, "uTextureBlendColor");
 	shaderData->muTimer.Init(shaderData->hShader, "timer");
+	shaderData->muFlipbook.Init(shaderData->hShader, "uFlipbook");
+	shaderData->muMaterialParams.Init(shaderData->hShader, "uMaterialParams");
 #ifdef NPOT_EMULATION
 	shaderData->muNpotEmulation.Init(shaderData->hShader, "uNpotEmulation");
 #endif

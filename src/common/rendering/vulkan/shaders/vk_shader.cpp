@@ -231,7 +231,9 @@ static const char *shaderBindings = R"(
 
 		vec4 uDetailParms;
 		vec4 uNpotEmulation;
-		vec4 nrPlateRoom, nrPlateTint, padding3;
+		vec4 nrPlateRoom, nrPlateTint;
+		vec4 uFlipbook;
+		vec4 uMaterialParams;
 	};
 
 	layout(set = 1, binding = 2, std140) uniform readonly StreamUBO {
@@ -328,6 +330,8 @@ static const char *shaderBindings = R"(
 	#define timer data[uDataIndex].timer
     #define nrPlateRoom data[uDataIndex].nrPlateRoom
     #define nrPlateTint data[uDataIndex].nrPlateTint
+	#define uFlipbook data[uDataIndex].uFlipbook
+	#define uMaterialParams data[uDataIndex].uMaterialParams
 	#define useVertexData data[uDataIndex].useVertexData
 	#define uVertexColor data[uDataIndex].uVertexColor
 	#define uVertexNormal data[uDataIndex].uVertexNormal

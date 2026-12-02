@@ -225,6 +225,11 @@ void HWSprite::DrawSprite(HWDrawInfo *di, FRenderState &state, bool translucent)
 		clampmode = CLAMP_XY_NOMIP;
 	}
 
+	if (actor)
+		state.SetMaterialParams(actor->MaterialParams);
+	else
+		state.SetMaterialParams(0.f, 0.f, 0.f, 0.f);
+
 	uint32_t spritetype = actor? uint32_t(actor->renderflags & RF_SPRITETYPEMASK) : 0;
 	if (texture) state.SetMaterial(texture, UF_Sprite, (spritetype == RF_FACESPRITE) ? CTF_Expand : 0, clampmode, translation, OverrideShader);
 	else if (!modelframe) state.EnableTexture(false);
@@ -338,6 +343,7 @@ void HWSprite::DrawSprite(HWDrawInfo *di, FRenderState &state, bool translucent)
 	state.SetAddColor(0);
 	state.EnableTexture(true);
 	state.SetDynLight(0, 0, 0);
+	state.SetMaterialParams(0.f, 0.f, 0.f, 0.f);
 }
 
 //==========================================================================

@@ -77,6 +77,11 @@ void HWDrawInfo::DrawPSprite(HUDSprite *huds, FRenderState &state)
 		state.SetAddColor(0);
 	}
 	state.SetDynLight(huds->dynrgb[0], huds->dynrgb[1], huds->dynrgb[2]);
+	AActor *paramOwner = (huds->weapon && huds->weapon->GetCaller()) ? huds->weapon->GetCaller() : huds->owner;
+	if (paramOwner)
+		state.SetMaterialParams(paramOwner->MaterialParams);
+	else
+		state.SetMaterialParams(0.f, 0.f, 0.f, 0.f);
 	state.EnableBrightmap(!(huds->RenderStyle.Flags & STYLEF_ColorIsFixed));
 
 	if (huds->mframe)
@@ -102,6 +107,7 @@ void HWDrawInfo::DrawPSprite(HUDSprite *huds, FRenderState &state)
 	state.SetObjectColor(0xffffffff);
 	state.SetAddColor(0);
 	state.SetDynLight(0, 0, 0);
+	state.SetMaterialParams(0.f, 0.f, 0.f, 0.f);
 	state.EnableBrightmap(false);
 }
 
