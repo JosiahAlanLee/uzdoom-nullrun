@@ -68,6 +68,8 @@ private:
 	unsigned int glBufferID = 0;
 	int glTextureBytes;
 	bool mipmapped = false;
+	uint16_t nrAllocW = 0;
+	uint16_t nrAllocH = 0;
 
 	int GetDepthBuffer(int w, int h);
 

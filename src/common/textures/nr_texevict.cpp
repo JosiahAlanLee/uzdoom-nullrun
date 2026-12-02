@@ -5,6 +5,7 @@
 #include <deque>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace TexEvict
@@ -102,50 +103,172 @@ namespace TexEvict
 				return false;
 			}
 
+			template <typename Fn>
+			void ForEachOwner(const void* layer, Fn&& fn) const
+			{
+				if (!layer) return;
+				auto it = mMap.find(layer);
+				if (it == mMap.end()) return;
+				const Entry& e = it->second;
+				if (e.firstOwner != nullptr && e.firstCount > 0)
+					fn(e.firstOwner);
+				if (e.extraOwners)
+				{
+					for (const auto& kv : *e.extraOwners)
+					{
+						if (kv.first != nullptr && kv.second > 0)
+							fn(kv.first);
+					}
+				}
+			}
+
 			void Clear() { mMap.clear(); }
 			size_t Size() const { return mMap.size(); }
 		};
 
+		// Per-IHardwareTexture exact GPU allocation ledger.
+		// Invariant: mTotalResident == sum(mBytesByTex) == sum(mByHwTex).
 		class BudgetAccounting
 		{
+			struct HwAlloc
+			{
+				const void* ownerTex = nullptr;
+				uint64_t bytes = 0;
+			};
+
+			std::unordered_map<const void*, HwAlloc> mByHwTex;
 			std::unordered_map<const void*, uint64_t> mBytesByTex;
 			uint64_t mTotalResident = 0;
 
-		public:
-			uint64_t Charge(const void* tex, uint64_t bytes)
+			void SubtractOwner(const void* ownerTex, uint64_t bytes)
 			{
-				if (!tex || bytes == 0) return 0;
-				mBytesByTex[tex] += bytes;
-				mTotalResident += bytes;
-				return bytes;
+				if (!ownerTex || bytes == 0) return;
+				auto oit = mBytesByTex.find(ownerTex);
+				if (oit != mBytesByTex.end())
+				{
+					if (oit->second > bytes)
+						oit->second -= bytes;
+					else
+						mBytesByTex.erase(oit);
+				}
+				mTotalResident = (mTotalResident > bytes) ? (mTotalResident - bytes) : 0;
 			}
 
-			uint64_t Credit(const void* tex)
+		public:
+			// Sets (replaces) the exact allocated bytes for a concrete IHardwareTexture.
+			// Returns positive delta bytes added (0 if replaced with equal or smaller size).
+			uint64_t SetAlloc(const void* hwtex, const void* ownerTex, uint64_t newBytes)
 			{
-				if (!tex) return 0;
-				auto it = mBytesByTex.find(tex);
-				if (it == mBytesByTex.end()) return 0;
-				uint64_t freed = it->second;
-				mTotalResident = (mTotalResident > freed) ? (mTotalResident - freed) : 0;
-				mBytesByTex.erase(it);
+				if (!hwtex) return 0;
+
+				uint64_t oldBytes = 0;
+				auto it = mByHwTex.find(hwtex);
+				if (it != mByHwTex.end())
+				{
+					oldBytes = it->second.bytes;
+					SubtractOwner(it->second.ownerTex, oldBytes);
+					if (newBytes == 0 || !ownerTex)
+					{
+						mByHwTex.erase(it);
+						return 0;
+					}
+					it->second.ownerTex = ownerTex;
+					it->second.bytes = newBytes;
+				}
+				else
+				{
+					if (newBytes == 0 || !ownerTex) return 0;
+					mByHwTex.emplace(hwtex, HwAlloc{ ownerTex, newBytes });
+				}
+
+				mBytesByTex[ownerTex] += newBytes;
+				mTotalResident += newBytes;
+				return (newBytes > oldBytes) ? (newBytes - oldBytes) : 0;
+			}
+
+			// Updates allocated bytes on an already-tracked IHardwareTexture (e.g. lazy mipmap generation).
+			uint64_t UpdateAllocBytes(const void* hwtex, uint64_t newBytes)
+			{
+				if (!hwtex) return 0;
+				auto it = mByHwTex.find(hwtex);
+				if (it == mByHwTex.end()) return 0;
+				const void* ownerTex = it->second.ownerTex;
+				return SetAlloc(hwtex, ownerTex, newBytes);
+			}
+
+			// Credits and forgets a concrete IHardwareTexture when destroyed or reset.
+			uint64_t DestroyAlloc(const void* hwtex)
+			{
+				if (!hwtex) return 0;
+				auto it = mByHwTex.find(hwtex);
+				if (it == mByHwTex.end()) return 0;
+				const uint64_t freed = it->second.bytes;
+				SubtractOwner(it->second.ownerTex, freed);
+				mByHwTex.erase(it);
 				return freed;
 			}
 
-			uint64_t BytesFor(const void* tex) const
+			uint64_t BytesFor(const void* ownerTex) const
 			{
-				if (!tex) return 0;
-				auto it = mBytesByTex.find(tex);
+				if (!ownerTex) return 0;
+				auto it = mBytesByTex.find(ownerTex);
 				return (it != mBytesByTex.end()) ? it->second : 0;
 			}
 
+			uint64_t BytesForHw(const void* hwtex) const
+			{
+				if (!hwtex) return 0;
+				auto it = mByHwTex.find(hwtex);
+				return (it != mByHwTex.end()) ? it->second.bytes : 0;
+			}
+
 			uint64_t Total() const { return mTotalResident; }
+			size_t ActiveHwCount() const { return mByHwTex.size(); }
 
 			void Clear()
 			{
+				mByHwTex.clear();
 				mBytesByTex.clear();
 				mTotalResident = 0;
 			}
 		};
+
+		// Evaluates whether a shared layer's entire user set is evictable and aged >= minAgeMs.
+		// queryOwner(ownerPtr, outIsProtected, outLastUsedMs) returns false if owner is unknown/invalid.
+		template <typename QueryFn>
+		bool AreAllSharedUsersCold(
+			const LayerUserTable& table,
+			const void* layer,
+			uint64_t frameNowMs,
+			uint64_t minAgeMs,
+			uint64_t& inOutEffectiveLastUsed,
+			QueryFn&& queryOwner)
+		{
+			bool blocked = false;
+			uint64_t newestUserMs = inOutEffectiveLastUsed;
+
+			table.ForEachOwner(layer, [&](const void* ownerPtr)
+			{
+				if (blocked) return;
+				bool isProtected = true;
+				uint64_t ownerLastUsed = frameNowMs;
+				if (!queryOwner(ownerPtr, isProtected, ownerLastUsed) || isProtected)
+				{
+					blocked = true;
+					return;
+				}
+				if (ownerLastUsed == frameNowMs || frameNowMs <= ownerLastUsed || (frameNowMs - ownerLastUsed) < minAgeMs)
+				{
+					blocked = true;
+					return;
+				}
+				if (ownerLastUsed > newestUserMs) newestUserMs = ownerLastUsed;
+			});
+
+			if (blocked) return false;
+			inOutEffectiveLastUsed = newestUserMs;
+			return true;
+		}
 	} // namespace detail
 
 	size_t PlanEvictions(EvictCandidate* candidates, size_t count, const EvictPlanParams& params, int* outIndices, uint64_t* outExpectedFreed)
@@ -228,6 +351,7 @@ namespace TexEvict
 		bool s_needsRescan = false;
 		bool s_frameInProgress = false;
 		bool s_inPrefetch = false;
+		bool s_inEvictor = false;
 
 		int s_lastTexCount = 0;
 		uint64_t s_initTimeMs = 1;
@@ -238,19 +362,26 @@ namespace TexEvict
 
 		uint64_t s_prefetchBytesThisFrame = 0;
 		uint64_t s_prefetchBytesThisSec = 0;
+		uint64_t s_uploadBytesThisSec = 0;
+		uint64_t s_freedExtBytesThisSec = 0;
 		uint64_t s_evictionsThisSec = 0;
 		uint64_t s_evictionsTotal = 0;
+		uint64_t s_sharedEvictsThisSec = 0;
 		uint64_t s_hitchesThisSec = 0;
 		uint64_t s_hitchesTotal = 0;
+		EvictRejectStats s_lastRejectStats{};
 
 		std::vector<uint64_t> s_lastUsed;
 		std::vector<uint8_t> s_pinned;
 		std::vector<const FTexture*> s_protectedBases;
+		std::unordered_set<const FTexture*> s_texManBases;
 		std::deque<int> s_prefetchQueue;
 		std::vector<uint8_t> s_inPrefetchQueue;
 
 		std::vector<EvictCandidate> s_candidateScratch;
 		std::vector<int> s_selectedScratch;
+		std::vector<FGameTexture*> s_ownerScratch;
+		std::unordered_set<const FTexture*> s_seenBasesScratch;
 		TArray<FTexture*> s_layerScratch;
 
 		detail::BudgetAccounting s_budget;
@@ -262,26 +393,20 @@ namespace TexEvict
 			return ms == 0 ? 1 : ms;
 		}
 
-		bool HasHardwareTextures(FTexture* tex)
-		{
-			if (!tex) return false;
-			bool found = false;
-			tex->SystemTextures.Iterate([&found](IHardwareTexture*) { found = true; });
-			return found;
-		}
-
-		size_t CountHardwareTextures(FTexture* tex)
-		{
-			if (!tex) return 0;
-			size_t cnt = 0;
-			tex->SystemTextures.Iterate([&cnt](IHardwareTexture*) { ++cnt; });
-			return cnt;
-		}
-
-		void RefreshProtectedBases()
+		void RefreshProtectedAndBaseSet()
 		{
 			s_protectedBases.clear();
+			s_texManBases.clear();
 			const int n = TexMan.NumTextures();
+			s_texManBases.reserve(static_cast<size_t>(std::max(0, n)));
+
+			for (int i = 0; i < n; ++i)
+			{
+				FGameTexture* gtex = TexMan.GameByIndex(i);
+				if (gtex && gtex->GetTexture())
+					s_texManBases.insert(gtex->GetTexture());
+			}
+
 			auto addIdx = [n](int idx)
 			{
 				if (idx < 0 || idx >= n) return;
@@ -315,6 +440,7 @@ namespace TexEvict
 			s_lastUsed.clear();
 			s_pinned.clear();
 			s_protectedBases.clear();
+			s_texManBases.clear();
 			s_prefetchQueue.clear();
 			s_inPrefetchQueue.clear();
 			s_budget.Clear();
@@ -323,7 +449,11 @@ namespace TexEvict
 			s_lastEvictMs = 0;
 			s_prefetchBytesThisFrame = 0;
 			s_prefetchBytesThisSec = 0;
+			s_uploadBytesThisSec = 0;
+			s_freedExtBytesThisSec = 0;
 			s_evictionsThisSec = 0;
+			s_sharedEvictsThisSec = 0;
+			s_lastRejectStats = {};
 			s_needsRescan = false;
 		}
 
@@ -373,7 +503,7 @@ namespace TexEvict
 				s_pinned.resize(static_cast<size_t>(n), 0);
 				s_inPrefetchQueue.resize(static_cast<size_t>(n), 0);
 				s_lastTexCount = n;
-				RefreshProtectedBases();
+				RefreshProtectedAndBaseSet();
 			}
 		}
 
@@ -390,7 +520,7 @@ namespace TexEvict
 			s_inPrefetchQueue.assign(static_cast<size_t>(n), 0);
 			s_lastTexCount = n;
 			s_initTimeMs = nowMs;
-			RefreshProtectedBases();
+			RefreshProtectedAndBaseSet();
 
 			for (int i = 0; i < n; ++i)
 			{
@@ -407,13 +537,13 @@ namespace TexEvict
 				{
 					FTexture* ltex = s_layerScratch[j];
 					if (!ltex || ltex->isHardwareCanvas()) continue;
-					if (s_budget.BytesFor(ltex) > 0) continue;
-					size_t cnt = CountHardwareTextures(ltex);
-					if (cnt > 0)
+					const uint64_t est = EstimateAllocatedBytes(ltex->GetWidth(), ltex->GetHeight(), 4, false);
+					if (est == 0) continue;
+					ltex->SystemTextures.Iterate([ltex, est](IHardwareTexture* hwtex)
 					{
-						uint64_t est = EstimateUploadBytes(ltex->GetWidth(), ltex->GetHeight(), false) * static_cast<uint64_t>(cnt);
-						s_budget.Charge(ltex, est);
-					}
+						if (hwtex && s_budget.BytesForHw(hwtex) == 0)
+							s_budget.SetAlloc(hwtex, ltex, est);
+					});
 				}
 			}
 
@@ -435,7 +565,7 @@ namespace TexEvict
 			return false;
 		}
 
-		bool IsNeverEvictGameTex(FGameTexture* gtex, int idx)
+		bool IsPinnedOrProtectedGameTex(FGameTexture* gtex, int idx)
 		{
 			if (!gtex || !gtex->isValid()) return true;
 			if (idx < STATIC_PROTECTED_END) return true;
@@ -454,22 +584,25 @@ namespace TexEvict
 			if (ut == ETextureType::Null || ut == ETextureType::FontChar || ut >= ETextureType::Special)
 				return true;
 
-			if (gtex->isHardwareCanvas() || gtex->isSoftwareCanvas())
-				return true;
-
-			FTexture* base = gtex->GetTexture();
-			if (!base || base->GetImage() == nullptr)
-				return true;
-
 			if (idx < static_cast<int>(s_pinned.size()) && s_pinned[idx] != 0)
 				return true;
 
 			return false;
 		}
 
-		bool IsEvictableUnsharedLayer(FTexture* ltex, FTexture* base, FGameTexture* owner)
+		bool IsNeverEvictGameTex(FGameTexture* gtex, int idx)
+		{
+			if (!gtex) return true;
+			if (gtex->isHardwareCanvas() || gtex->isSoftwareCanvas()) return true;
+			FTexture* base = gtex->GetTexture();
+			if (!base || base->GetImage() == nullptr) return true;
+			return IsPinnedOrProtectedGameTex(gtex, idx);
+		}
+
+		bool IsEvictableAnonymousLayer(FTexture* ltex, FTexture* base, FGameTexture* owner)
 		{
 			if (!ltex || ltex == base) return false;
+			if (s_texManBases.count(ltex) > 0) return false; // owned by its own TexMan FGameTexture entry
 			if (ltex->GetImage() == nullptr) return false;
 			if (ltex->isHardwareCanvas() || ltex->isCanvas()) return false;
 			if (IsProtectedBase(ltex)) return false;
@@ -477,15 +610,11 @@ namespace TexEvict
 			return true;
 		}
 
-		uint64_t ReconcileTexBytes(FTexture* tex)
+		uint64_t GetLastUsedOrInit(int idx)
 		{
-			uint64_t bytes = s_budget.BytesFor(tex);
-			if (bytes > 0 && !HasHardwareTextures(tex))
-			{
-				s_budget.Credit(tex);
-				return 0;
-			}
-			return bytes;
+			if (idx >= 0 && idx < static_cast<int>(s_lastUsed.size()) && s_lastUsed[idx] != 0)
+				return s_lastUsed[idx];
+			return s_initTimeMs;
 		}
 
 		void RunEvictionPass(uint64_t frameNowMs);
@@ -533,57 +662,112 @@ namespace TexEvict
 	{
 		void RunEvictionPass(uint64_t frameNowMs)
 		{
+			s_lastRejectStats = {};
+
 			const uint64_t budgetBytes = BudgetBytes();
 			if (budgetBytes == 0 || s_budget.Total() <= budgetBytes) return;
 
 			const int n = TexMan.NumTextures();
-			if (n <= STATIC_PROTECTED_END) return;
+			if (n <= 0) return;
+
+			const int evictSecs = std::max(0, static_cast<int>(nr_tex_evict_secs));
+			const uint64_t minAgeMs = static_cast<uint64_t>(evictSecs) * 1000ull;
 
 			s_candidateScratch.clear();
+			s_seenBasesScratch.clear();
 
-			for (int i = STATIC_PROTECTED_END; i < n; ++i)
+			for (int i = 0; i < n; ++i)
 			{
 				FGameTexture* gtex = TexMan.GameByIndex(i);
-				if (IsNeverEvictGameTex(gtex, i)) continue;
+				if (!gtex) continue;
 
 				FTexture* base = gtex->GetTexture();
-				if (s_layerUsers.HasExternalUsers(base, gtex)) continue; // Tier-1 shared-layer rule
+				if (base != nullptr)
+				{
+					if (!s_seenBasesScratch.insert(base).second) continue;
+				}
 
-				uint64_t unitBytes = ReconcileTexBytes(base);
+				uint64_t unitBytes = base ? s_budget.BytesFor(base) : 0;
 
 				gtex->GetLayers(s_layerScratch);
 				for (unsigned j = 0; j < s_layerScratch.Size(); ++j)
 				{
 					FTexture* ltex = s_layerScratch[j];
-					if (!IsEvictableUnsharedLayer(ltex, base, gtex)) continue;
-					// Deduplicate in case a layer pointer appears twice in GetLayers.
+					if (!IsEvictableAnonymousLayer(ltex, base, gtex)) continue;
 					bool dup = false;
 					for (unsigned k = 0; k < j; ++k)
 					{
 						if (s_layerScratch[k] == ltex) { dup = true; break; }
 					}
 					if (dup) continue;
-					unitBytes += ReconcileTexBytes(ltex);
+					unitBytes += s_budget.BytesFor(ltex);
 				}
 
+				// Not resident in GPU memory -> not an eviction candidate.
 				if (unitBytes == 0) continue;
 
-				const uint64_t lastUsed = (i < static_cast<int>(s_lastUsed.size()) && s_lastUsed[i] != 0)
-					? s_lastUsed[i]
-					: s_initTimeMs;
+				// Classify rejection reasons for resident textures.
+				if (gtex->isHardwareCanvas() || gtex->isSoftwareCanvas())
+				{
+					++s_lastRejectStats.canvas;
+					continue;
+				}
+				if (!base || base->GetImage() == nullptr)
+				{
+					++s_lastRejectStats.nonimg;
+					continue;
+				}
+				if (IsPinnedOrProtectedGameTex(gtex, i))
+				{
+					++s_lastRejectStats.pinned;
+					continue;
+				}
 
-				s_candidateScratch.push_back({ i, lastUsed, unitBytes });
+				uint64_t effectiveLastUsed = GetLastUsedOrInit(i);
+
+				if (s_layerUsers.HasExternalUsers(base, gtex))
+				{
+					const bool allCold = detail::AreAllSharedUsersCold(
+						s_layerUsers,
+						base,
+						frameNowMs,
+						minAgeMs,
+						effectiveLastUsed,
+						[n](const void* ownerPtr, bool& outIsProtected, uint64_t& outLastUsedMs) -> bool
+						{
+							FGameTexture* u = static_cast<FGameTexture*>(const_cast<void*>(ownerPtr));
+							if (!u) return false;
+							const int uIdx = u->GetID().GetIndex();
+							if (uIdx < 0 || uIdx >= n || TexMan.GameByIndex(uIdx) != u) return false;
+							outIsProtected = IsNeverEvictGameTex(u, uIdx);
+							outLastUsedMs = GetLastUsedOrInit(uIdx);
+							return true;
+						});
+
+					if (!allCold)
+					{
+						++s_lastRejectStats.shared;
+						continue;
+					}
+				}
+
+				if (effectiveLastUsed == frameNowMs || frameNowMs <= effectiveLastUsed || (frameNowMs - effectiveLastUsed) < minAgeMs)
+				{
+					++s_lastRejectStats.young;
+					continue;
+				}
+
+				s_candidateScratch.push_back({ i, effectiveLastUsed, unitBytes });
 			}
 
 			if (s_candidateScratch.empty() || s_budget.Total() <= budgetBytes) return;
 
 			s_selectedScratch.resize(MAX_EVICTIONS_PER_PASS);
-			const int evictSecs = std::max(0, static_cast<int>(nr_tex_evict_secs));
 			EvictPlanParams params{};
 			params.totalResident = s_budget.Total();
 			params.budgetBytes = budgetBytes;
 			params.nowMs = frameNowMs;
-			params.minAgeMs = static_cast<uint64_t>(evictSecs) * 1000ull;
+			params.minAgeMs = minAgeMs;
 			params.maxEvictions = MAX_EVICTIONS_PER_PASS;
 			params.hysteresisPct = HYSTERESIS_PCT;
 
@@ -596,6 +780,9 @@ namespace TexEvict
 			if (numToEvict == 0) return;
 
 			uint64_t evictedCount = 0;
+			uint64_t sharedEvictedCount = 0;
+			s_inEvictor = true;
+
 			for (size_t k = 0; k < numToEvict; ++k)
 			{
 				const int idx = s_selectedScratch[k];
@@ -604,28 +791,48 @@ namespace TexEvict
 				FTexture* base = gtex->GetTexture();
 				if (!base) continue;
 
-				// Cleans Base->SystemTextures and calls DeleteDescriptors() on all 5 FMaterials.
-				gtex->CleanHardwareData(true);
-				s_budget.Credit(base);
+				// If shared across multiple materials, invalidate every referencing material's
+				// Vulkan descriptors (deferred via DrawDeleteList) before freeing the texture.
+				const bool hadExternalUsers = s_layerUsers.HasExternalUsers(base, gtex);
+				if (hadExternalUsers)
+				{
+					s_ownerScratch.clear();
+					s_layerUsers.ForEachOwner(base, [](const void* ownerPtr)
+					{
+						FGameTexture* u = static_cast<FGameTexture*>(const_cast<void*>(ownerPtr));
+						if (u) s_ownerScratch.push_back(u);
+					});
+					for (FGameTexture* u : s_ownerScratch)
+					{
+						if (u != gtex) u->CleanHardwareData(false);
+					}
+					++sharedEvictedCount;
+				}
 
-				// Also evict this texture's own unshared layers as a unit (e.g. PBR maps).
+				// Cleans Base->SystemTextures (~IHardwareTexture credits exact bytes) and
+				// calls DeleteDescriptors() on all 5 FMaterials of gtex.
+				gtex->CleanHardwareData(true);
+
+				// Also clean any anonymous unshared layers not owned by another TexMan FGameTexture.
 				gtex->GetLayers(s_layerScratch);
 				for (unsigned j = 0; j < s_layerScratch.Size(); ++j)
 				{
 					FTexture* ltex = s_layerScratch[j];
-					if (!IsEvictableUnsharedLayer(ltex, base, gtex)) continue;
+					if (!IsEvictableAnonymousLayer(ltex, base, gtex)) continue;
 					ltex->CleanHardwareTextures();
-					s_budget.Credit(ltex);
 				}
 
 				++evictedCount;
 			}
+
+			s_inEvictor = false;
 
 			if (evictedCount > 0)
 			{
 				if (screen) screen->InvalidateCachedBindings();
 				s_evictionsThisSec += evictedCount;
 				s_evictionsTotal += evictedCount;
+				s_sharedEvictsThisSec += sharedEvictedCount;
 			}
 		}
 	} // anonymous namespace
@@ -641,18 +848,47 @@ namespace TexEvict
 		s_lastUsed[idx] = s_frameStartMs;
 	}
 
-	void ChargeUploadImpl(FTexture* tex, int w, int h, bool indexed)
+	void ChargeUploadImpl(IHardwareTexture* hwtex, FTexture* tex, int w, int h, int bpp, bool mipmapped)
 	{
-		if (!tex) return;
-		const bool didRescan = EnsureInitialized(s_frameStartMs);
-		if (didRescan && s_budget.BytesFor(tex) > 0) return;
-		const uint64_t bytes = EstimateUploadBytes(w, h, indexed);
-		if (bytes == 0) return;
-		s_budget.Charge(tex, bytes);
-		if (s_inPrefetch)
+		if (!hwtex || !tex) return;
+		EnsureInitialized(s_frameStartMs);
+		const uint64_t bytes = EstimateAllocatedBytes(w, h, bpp, mipmapped);
+		const uint64_t added = s_budget.SetAlloc(hwtex, tex, bytes);
+		if (added > 0)
 		{
-			s_prefetchBytesThisFrame += bytes;
-			s_prefetchBytesThisSec += bytes;
+			s_uploadBytesThisSec += added;
+			if (s_inPrefetch)
+			{
+				s_prefetchBytesThisFrame += added;
+				s_prefetchBytesThisSec += added;
+			}
+		}
+	}
+
+	void UpdateMipmappedImpl(IHardwareTexture* hwtex, int w, int h, int bpp, bool mipmapped)
+	{
+		if (!hwtex) return;
+		const uint64_t bytes = EstimateAllocatedBytes(w, h, bpp, mipmapped);
+		if (bytes == 0) return;
+		const uint64_t added = s_budget.UpdateAllocBytes(hwtex, bytes);
+		if (added > 0)
+		{
+			s_uploadBytesThisSec += added;
+			if (s_inPrefetch)
+			{
+				s_prefetchBytesThisFrame += added;
+				s_prefetchBytesThisSec += added;
+			}
+		}
+	}
+
+	void OnHardwareTextureDestroyImpl(IHardwareTexture* hwtex)
+	{
+		if (!hwtex) return;
+		const uint64_t freed = s_budget.DestroyAlloc(hwtex);
+		if (freed > 0 && !s_inEvictor)
+		{
+			s_freedExtBytesThisSec += freed;
 		}
 	}
 
@@ -714,16 +950,27 @@ namespace TexEvict
 			if (dbgNowMs >= s_lastDebugMs + 1000)
 			{
 				Printf(static_cast<PrintFlag>(PRINT_LOG | PRINT_NONOTIFY),
-					"NR_TEXEVICT resident_mb=%.1f budget_mb=%d evictions=%llu evictions_total=%llu prefetch_mb=%.1f hitches=%llu hitches_total=%llu\n",
+					"NR_TEXEVICT resident_mb=%.1f budget_mb=%d evictions=%llu evictions_total=%llu shared_evicts=%llu prefetch_mb=%.1f uploads_mb=%.1f freed_ext_mb=%.1f hitches=%llu hitches_total=%llu rej_shared=%llu rej_canvas=%llu rej_pinned=%llu rej_young=%llu rej_nonimg=%llu\n",
 					static_cast<double>(s_budget.Total()) / (1024.0 * 1024.0),
 					static_cast<int>(nr_tex_budget_mb),
 					static_cast<unsigned long long>(s_evictionsThisSec),
 					static_cast<unsigned long long>(s_evictionsTotal),
+					static_cast<unsigned long long>(s_sharedEvictsThisSec),
 					static_cast<double>(s_prefetchBytesThisSec) / (1024.0 * 1024.0),
+					static_cast<double>(s_uploadBytesThisSec) / (1024.0 * 1024.0),
+					static_cast<double>(s_freedExtBytesThisSec) / (1024.0 * 1024.0),
 					static_cast<unsigned long long>(s_hitchesThisSec),
-					static_cast<unsigned long long>(s_hitchesTotal));
+					static_cast<unsigned long long>(s_hitchesTotal),
+					static_cast<unsigned long long>(s_lastRejectStats.shared),
+					static_cast<unsigned long long>(s_lastRejectStats.canvas),
+					static_cast<unsigned long long>(s_lastRejectStats.pinned),
+					static_cast<unsigned long long>(s_lastRejectStats.young),
+					static_cast<unsigned long long>(s_lastRejectStats.nonimg));
 				s_evictionsThisSec = 0;
+				s_sharedEvictsThisSec = 0;
 				s_prefetchBytesThisSec = 0;
+				s_uploadBytesThisSec = 0;
+				s_freedExtBytesThisSec = 0;
 				s_hitchesThisSec = 0;
 				s_lastDebugMs = dbgNowMs;
 			}
@@ -737,7 +984,7 @@ namespace TexEvict
 		if (idx <= 0 || idx >= TexMan.NumTextures()) return false;
 		FGameTexture* gtex = TexMan.GameByIndex(idx);
 		if (!gtex || !gtex->GetTexture()) return false;
-		return ReconcileTexBytes(gtex->GetTexture()) > 0;
+		return s_budget.BytesFor(gtex->GetTexture()) > 0;
 	}
 
 	bool IsPinned(FTextureID id)
