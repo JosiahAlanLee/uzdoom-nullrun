@@ -24,6 +24,7 @@
 // HEADER FILES ------------------------------------------------------------
 
 #include "nr_bus.h"
+#include "nr_heavy.h"
 #include "nr_texevict.h"
 #include "c_cvars.h"
 #include "i_net.h"
@@ -3973,6 +3974,7 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 	// [RH] Parse any SNDINFO lumps
 	if (!batchrun) Printf ("S_InitData: Load sound definitions.\n");
 	S_InitData ();
+	NRHeavy::Init();
 
 	// [RH] Parse through all loaded mapinfo lumps
 	if (!batchrun) Printf ("G_ParseMapInfo: Load map definitions.\n");
