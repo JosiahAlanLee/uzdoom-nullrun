@@ -25,6 +25,10 @@
 #include "Heavy_nr_shivaranjani_fm.h"
 #include "Heavy_nr_charukeshi_moroder.h"
 #include "Heavy_nr_malkauns_abyss.h"
+#include "Heavy_nr_croydon_vault.h"
+#include "Heavy_nr_thornton_ossuary.h"
+#include "Heavy_nr_millwall_furnace.h"
+#include "Heavy_nr_plastician_ward.h"
 #include <algorithm>
 #include <cstring>
 // Per-score host gain. Scores 5-24 (arsenal pack, 11-27) render 5-9 LU under the first five at default inputs; gains bring each to about -21.5 LUFS there, measured through nr_heavy_render (arsenal-loudness.txt).
@@ -53,7 +57,11 @@ static const struct { const char* name; float gain; double bpm; HeavyContextInte
  {"marwa",1.86f,106.0,&hv_nr_marwa_void_new_with_options},
  {"shivaranjani",1.91f,130.0,&hv_nr_shivaranjani_fm_new_with_options},
  {"charukeshi",1.8f,122.0,&hv_nr_charukeshi_moroder_new_with_options},
- {"malkauns",1.84f,114.0,&hv_nr_malkauns_abyss_new_with_options}};
+ {"malkauns",1.84f,114.0,&hv_nr_malkauns_abyss_new_with_options},
+ {"croydon_vault",0.46f,138.0,&hv_nr_croydon_vault_new_with_options},
+ {"thornton_ossuary",0.45f,136.0,&hv_nr_thornton_ossuary_new_with_options},
+ {"millwall_furnace",0.40f,130.0,&hv_nr_millwall_furnace_new_with_options},
+ {"plastician_ward",0.55f,140.0,&hv_nr_plastician_ward_new_with_options}}; // 12-02 Carbon "Dark Triptych" (thornton/millwall/plastician) via Leviathan Heavy export (dark heavy.rs); host gain to the bank's -21.5 LUFS. // 11-30 Carbon via Leviathan Heavy export (own 6-lane patch set, not the arsenal template); host gain 0.46 = -21.5 LUFS at default inputs (Carbon suggested 1.13 = -13.7 LUFS)
 double NRScoreBPM(int score){return score>=0&&score<NR_SCORE_COUNT?Scores[score].bpm:120.;}
 const char* NRScoreName(int score){return score>=0&&score<NR_SCORE_COUNT?Scores[score].name:"?";}
 NRHeavyDSP::NRHeavyDSP(double rate,int score){
