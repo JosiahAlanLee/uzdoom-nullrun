@@ -31,7 +31,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -48,6 +50,7 @@
 
 #include "c_cvars.h"
 #include "i_interface.h"
+#include "m_argv.h"
 #include "palutil.h"
 #include "printf.h"
 #include "st_start.h"
@@ -64,7 +67,39 @@ double PerfToSec, PerfToMillisec;
 CVAR(String, queryiwad_key, "shift", CVAR_GLOBALCONFIG | CVAR_ARCHIVE);
 CVAR(Bool, con_printansi, true, CVAR_GLOBALCONFIG|CVAR_ARCHIVE);
 CVAR(Bool, con_4bitansi, false, CVAR_GLOBALCONFIG|CVAR_ARCHIVE);
+CVAR(Bool, nr_headless, false, 0);
 EXTERN_CVAR(Bool, longsavemessages)
+
+static bool NR_IsHeadless()
+{
+	if (nr_headless) return true;
+	const char* envDrv = getenv("SDL_VIDEODRIVER");
+	if (envDrv && strcasecmp(envDrv, "offscreen") == 0) return true;
+	const char* curDrv = SDL_GetCurrentVideoDriver();
+	if (curDrv && strcasecmp(curDrv, "offscreen") == 0) return true;
+	if (Args)
+	{
+		for (int i = 1; i < Args->NumArgs(); ++i)
+		{
+			const char* a = Args->GetArg(i);
+			if (!strcasecmp(a, "+nr_headless") || !strcasecmp(a, "-nr_headless"))
+			{
+				if (i + 1 >= Args->NumArgs()) return true;
+				const char* v = Args->GetArg(i + 1);
+				if (*v == '-' || *v == '+' || (strcmp(v, "0") != 0 && strcasecmp(v, "false") != 0))
+					return true;
+			}
+			else if ((!strcasecmp(a, "+set") || !strcasecmp(a, "+seta")) && i + 2 < Args->NumArgs()
+				&& !strcasecmp(Args->GetArg(i + 1), "nr_headless"))
+			{
+				const char* v = Args->GetArg(i + 2);
+				if (strcmp(v, "0") != 0 && strcasecmp(v, "false") != 0)
+					return true;
+			}
+		}
+	}
+	return false;
+}
 
 extern FStartupScreen *StartWindow;
 
@@ -111,6 +146,30 @@ void Unix_I_FatalError(const char* errortext)
 	if (CVMAbortException::stacktrace.IsNotEmpty())
 	{
 		Printf("%s", CVMAbortException::stacktrace.GetChars());
+	}
+
+	if (NR_IsHeadless())
+	{
+		const char* msg = errortext ? errortext : "(unknown fatal error)";
+		struct stat stOut = {}, stErr = {};
+		bool sameStream = (fstat(STDOUT_FILENO, &stOut) == 0 && fstat(STDERR_FILENO, &stErr) == 0
+			&& stOut.st_dev == stErr.st_dev && stOut.st_ino == stErr.st_ino);
+		if (CVMAbortException::stacktrace.IsNotEmpty() && !sameStream)
+			fputs(CVMAbortException::stacktrace.GetChars(), stderr);
+		fprintf(stderr, "\n%s\n", msg);
+		fflush(stderr);
+		if (!sameStream)
+		{
+			fprintf(stdout, "\n%s\n", msg);
+			fflush(stdout);
+		}
+		else
+		{
+			fflush(stdout);
+		}
+		SDL_QuitSubSystem(SDL_INIT_VIDEO);
+		SDL_Quit();
+		_Exit(1);
 	}
 
 	if (!batchrun)
@@ -336,7 +395,7 @@ bool HoldingQueryKey(const char* key)
 
 bool I_PickIWad (bool showwin, FStartupSelectionInfo& info)
 {
-	if (!showwin)
+	if (!showwin || NR_IsHeadless())
 	{
 		return true;
 	}

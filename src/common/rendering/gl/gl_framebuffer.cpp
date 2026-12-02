@@ -562,6 +562,8 @@ void OpenGLFrameBuffer::BeginFrame()
 TArray<uint8_t> OpenGLFrameBuffer::GetScreenshotBuffer(int &pitch, ESSType &color_type, float &gamma)
 {
 	const auto &viewport = mOutputLetterbox;
+	if (GLRenderer != nullptr)
+		GLRenderer->PresentForScreenshot();
 
 	// Grab what is in the back buffer.
 	// We cannot rely on SCREENWIDTH/HEIGHT here because the output may have been scaled.

@@ -105,6 +105,7 @@ public:
 	void BlurScene(float gameinfobluramount);
 	void CopyToBackbuffer(const IntRect *bounds, bool applyGamma);
 	void DrawPresentTexture(const IntRect &box, bool applyGamma);
+	void PresentForScreenshot();
 	void Flush();
 	void BeginFrame();
 

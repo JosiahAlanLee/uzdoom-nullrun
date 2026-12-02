@@ -25,6 +25,68 @@
 #include "bonecomponents.h"
 #include "v_video.h"
 #include "hw_bonebuffer.h"
+#include "printf.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+static FString DescribeIQMName(const FString& fileName, const char* path, int lumpnum)
+{
+	if (fileName.IsNotEmpty()) return fileName;
+	if (lumpnum >= 0)
+	{
+		const char* full = fileSystem.GetFileFullName(lumpnum);
+		if (full && *full) return full;
+	}
+	if (path && *path) return path;
+	return "<unknown.iqm>";
+}
+
+static size_t IQMFormatByteSize(IQMVertexArrayFormat fmt)
+{
+	switch (fmt)
+	{
+	case IQM_BYTE:
+	case IQM_UBYTE:  return 1;
+	case IQM_SHORT:
+	case IQM_USHORT:
+	case IQM_HALF:   return 2;
+	case IQM_INT:
+	case IQM_UINT:
+	case IQM_FLOAT:  return 4;
+	case IQM_DOUBLE: return 8;
+	default:         return 0;
+	}
+}
+
+static bool CheckIQMSection(const IQMFileReader& reader, const char* section, uint32_t count, uint32_t ofs, size_t elemSize, FString& outErr)
+{
+	constexpr uint64_t HEADER_BYTES = 124;
+	if (count > 0)
+	{
+		if (ofs == 0)
+		{
+			outErr.Format("missing %s offset (ofs=0 with count=%u)", section, count);
+			return false;
+		}
+		if (elemSize > 0 && uint64_t(count) > uint64_t(reader.Length()) / uint64_t(elemSize))
+		{
+			outErr.Format("%s count (%u) overflows file length (%d)", section, count, reader.Length());
+			return false;
+		}
+		if (!reader.HasRange(ofs, uint64_t(count) * uint64_t(elemSize), HEADER_BYTES))
+		{
+			outErr.Format("%s section (ofs=%u, count=%u) out of file bounds (%d bytes)", section, ofs, count, reader.Length());
+			return false;
+		}
+	}
+	else if (ofs > 0 && !reader.HasRange(ofs, 0, HEADER_BYTES))
+	{
+		outErr.Format("%s offset (%u) out of file bounds (%d bytes)", section, ofs, reader.Length());
+		return false;
+	}
+	return true;
+}
 
 IQMModel::IQMModel()
 {
@@ -56,6 +118,7 @@ void IQMModel::DeferLoad(const char* path, int lumpnum)
 	mLumpNum = lumpnum;
 	mHeaderLoaded = false;
 	mGeometryLoaded = false;
+	mLoadFailed = false;
 }
 
 void IQMModel::EnsureLoaded()
@@ -66,11 +129,119 @@ void IQMModel::EnsureLoaded()
 	Load(mModelPath.GetChars(), mLumpNum, lump.string(), (int)lump.size());
 }
 
+void IQMModel::ResetFailedLoad()
+{
+	mLoadFailed = true;
+	mHeaderLoaded = true;
+	mGeometryLoaded = true;
+	mHasBounds = false;
+	for (int k = 0; k < 3; ++k) { mBoundsMin[k] = 0.0f; mBoundsMax[k] = 0.0f; }
+	NamedAnimations.Clear();
+	NamedJoints.Clear();
+	RigidArmProfile = {};
+	Meshes.Clear();
+	Triangles.Clear();
+	Joints.Clear();
+	RootJoints.Clear();
+	Poses.Clear();
+	Anims.Clear();
+	Bounds.Clear();
+	VertexArrays.Clear();
+	Vertices.Clear();
+	baseframe.Clear();
+	inversebaseframe.Clear();
+	TRSData.Clear();
+	boneData.Clear();
+	NumVertices = 0;
+	for (int s = 0; s < BONE_CACHE_SLOTS; ++s) mBoneCache[s] = BoneCacheSlot{};
+	mNextBoneCacheSlot = 0;
+	mActiveBoneCacheSlot = -1;
+	mCachedBonesAreIdentity = true;
+}
+
+void IQMModel::ComputeFallbackBounds()
+{
+	mHasBounds = false;
+	if (Vertices.Size() == 0)
+	{
+		Bounds.Clear();
+		return;
+	}
+	const TArray<VSMatrix>* mats = (Joints.Size() > 0 && TRSData.Size() >= Joints.Size())
+		? CalculateBonesIQM(0, 0, -1.0f, 0, -1.0f, 0, -1.0f, nullptr, nullptr, nullptr, nullptr, 0.0)
+		: nullptr;
+	float maxXYRadiusSq = 0.0f;
+	float maxRadiusSq = 0.0f;
+	for (const FModelVertex& v : Vertices)
+	{
+		float px = v.x, py = v.y, pz = v.z;
+		if (mats != nullptr)
+		{
+			int tw = int(v.boneweight[0]) + int(v.boneweight[1]) + int(v.boneweight[2]) + int(v.boneweight[3]);
+			if (tw > 0)
+			{
+				float invTw = 1.0f / float(tw);
+				float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+				for (int k = 0; k < 4; ++k)
+				{
+					if (v.boneweight[k] == 0) continue;
+					float w = float(v.boneweight[k]) * invTw;
+					const float* m = (*mats)[v.boneselector[k]].get();
+					sx += w * (m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12]);
+					sy += w * (m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13]);
+					sz += w * (m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14]);
+				}
+				px = sx; py = sy; pz = sz;
+			}
+		}
+		if (!mHasBounds)
+		{
+			mBoundsMin[0] = mBoundsMax[0] = px;
+			mBoundsMin[1] = mBoundsMax[1] = py;
+			mBoundsMin[2] = mBoundsMax[2] = pz;
+			mHasBounds = true;
+		}
+		else
+		{
+			if (px < mBoundsMin[0]) mBoundsMin[0] = px;
+			if (px > mBoundsMax[0]) mBoundsMax[0] = px;
+			if (py < mBoundsMin[1]) mBoundsMin[1] = py;
+			if (py > mBoundsMax[1]) mBoundsMax[1] = py;
+			if (pz < mBoundsMin[2]) mBoundsMin[2] = pz;
+			if (pz > mBoundsMax[2]) mBoundsMax[2] = pz;
+		}
+		float xySq = px * px + pz * pz;
+		float rSq = xySq + py * py;
+		if (xySq > maxXYRadiusSq) maxXYRadiusSq = xySq;
+		if (rSq > maxRadiusSq) maxRadiusSq = rSq;
+	}
+	IQMBounds fb = {};
+	fb.BBMins[0] = mBoundsMin[0]; fb.BBMins[1] = mBoundsMin[2]; fb.BBMins[2] = mBoundsMin[1];
+	fb.BBMaxs[0] = mBoundsMax[0]; fb.BBMaxs[1] = mBoundsMax[2]; fb.BBMaxs[2] = mBoundsMax[1];
+	fb.XYRadius = std::sqrt(maxXYRadiusSq);
+	fb.Radius = std::sqrt(maxRadiusSq);
+	if (Bounds.Size() == 0) Bounds.Resize(1);
+	for (IQMBounds& b : Bounds) b = fb;
+}
+
 bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int length)
 {
 	mModelPath = path ? path : "";
 	mLumpNum = lumpnum;
 	mHeaderLoaded = true;
+	mLoadFailed = false;
+	auto fail = [&](const char* reason) -> bool
+	{
+		FString name = DescribeIQMName(mFileName, path, lumpnum);
+		Printf(PRINT_HIGH, "LoadIQM: '%s': %s (skipping model)\n", name.GetChars(), reason);
+		ResetFailedLoad();
+		return false;
+	};
+	if (buffer == nullptr || length < 124)
+	{
+		FString err; err.Format("truncated IQM header (%d bytes, need >= 124)", length);
+		return fail(err.GetChars());
+	}
 
 	try
 	{
@@ -79,13 +250,21 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 		char magic[16];
 		reader.Read(magic, 16);
 		if (memcmp(magic, "INTERQUAKEMODEL\0", 16) != 0)
-			return false;
+			return fail("invalid INTERQUAKEMODEL magic");
 
 		uint32_t version = reader.ReadUInt32();
 		if (version != 2)
-			return false;
+		{
+			FString err; err.Format("unsupported IQM version %u (expected 2)", version);
+			return fail(err.GetChars());
+		}
 
 		uint32_t filesize = reader.ReadUInt32();
+		if (filesize > (uint32_t)length)
+		{
+			FString err; err.Format("header filesize (%u) exceeds file length (%d)", filesize, length);
+			return fail(err.GetChars());
+		}
 		uint32_t flags = reader.ReadUInt32();
 		uint32_t num_text = reader.ReadUInt32();
 		uint32_t ofs_text = reader.ReadUInt32();
@@ -112,24 +291,96 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 		uint32_t num_extensions = reader.ReadUInt32();
 		uint32_t ofs_extensions = reader.ReadUInt32();
 
-		if (num_text == 0)
-			return false;
+		FString secErr;
+		if (!CheckIQMSection(reader, "text", num_text, ofs_text, 1, secErr)
+			|| !CheckIQMSection(reader, "meshes", num_meshes, ofs_meshes, 24, secErr)
+			|| !CheckIQMSection(reader, "vertexarrays", num_vertexarrays, ofs_vertexarrays, 20, secErr)
+			|| !CheckIQMSection(reader, "triangles", num_triangles, ofs_triangles, 12, secErr)
+			|| !CheckIQMSection(reader, "joints", num_joints, ofs_joints, 48, secErr)
+			|| !CheckIQMSection(reader, "poses", num_poses, ofs_poses, 88, secErr)
+			|| !CheckIQMSection(reader, "anims", num_anims, ofs_anims, 20, secErr)
+			|| !CheckIQMSection(reader, "comment", num_comment, ofs_comment, 1, secErr)
+			|| !CheckIQMSection(reader, "extensions", num_extensions, ofs_extensions, 16, secErr))
+		{
+			return fail(secErr.GetChars());
+		}
+		if (ofs_adjacency > 0 && !reader.HasRange(ofs_adjacency, uint64_t(num_triangles) * 12, 124))
+		{
+			secErr.Format("adjacency section (ofs=%u, count=%u) out of file bounds (%d bytes)", ofs_adjacency, num_triangles, length);
+			return fail(secErr.GetChars());
+		}
+		if (ofs_bounds > 0 && !reader.HasRange(ofs_bounds, uint64_t(num_frames) * 32, 124))
+		{
+			secErr.Format("bounds section (ofs=%u, count=%u) out of file bounds (%d bytes)", ofs_bounds, num_frames, length);
+			return fail(secErr.GetChars());
+		}
+		if (num_vertices > 0 && num_vertexarrays == 0)
+			return fail("vertices present without vertex arrays");
+		if (num_triangles > 0 && num_vertices == 0)
+			return fail("triangles present with num_vertices=0");
+		if (num_frames > 0 && num_poses != num_joints)
+		{
+			secErr.Format("num_poses (%u) != num_joints (%u) with num_frames=%u", num_poses, num_joints, num_frames);
+			return fail(secErr.GetChars());
+		}
+		if (num_frames > 0 && num_poses > 0 && ofs_frames == 0)
+			return fail("missing frames offset (ofs_frames=0)");
+		if (uint64_t(num_frames) * uint64_t(num_poses) > 0x04000000ull)
+			return fail("excessive frame*pose count");
 
-		TArray<char> text(num_text, true);
-		reader.SeekTo(ofs_text);
-		reader.Read(text.Data(), text.Size());
-		text[text.Size() - 1] = 0;
+		TArray<char> text;
+		if (num_text > 0 && ofs_text > 0)
+		{
+			text.Resize(num_text);
+			reader.SeekTo(ofs_text);
+			reader.Read(text.Data(), text.Size());
+			text[text.Size() - 1] = 0;
+		}
+		else
+		{
+			text.Resize(1);
+			text[0] = 0;
+		}
+
+		VertexArrays.Resize(num_vertexarrays);
+		bool hasPositionArray = false;
+		if (num_vertexarrays > 0 && ofs_vertexarrays > 0)
+		{
+			reader.SeekTo(ofs_vertexarrays);
+			for (IQMVertexArray& va : VertexArrays)
+			{
+				va.Type = (IQMVertexArrayType)reader.ReadUInt32();
+				va.Flags = reader.ReadUInt32();
+				va.Format = (IQMVertexArrayFormat)reader.ReadUInt32();
+				va.Size = reader.ReadUInt32();
+				va.Offset = reader.ReadUInt32();
+				size_t fmtBytes = IQMFormatByteSize(va.Format);
+				if (fmtBytes == 0 || va.Size == 0)
+					return fail("invalid vertex array format or component count");
+				if (num_vertices > 0)
+				{
+					uint64_t stride = uint64_t(va.Size) * uint64_t(fmtBytes);
+					if (va.Offset == 0 || uint64_t(num_vertices) > uint64_t(length) / stride || !reader.HasRange(va.Offset, uint64_t(num_vertices) * stride, 124))
+					{
+						secErr.Format("vertex array (type=%u, ofs=%u) out of file bounds (%d bytes)", (unsigned)va.Type, va.Offset, length);
+						return fail(secErr.GetChars());
+					}
+				}
+				if (va.Type == IQM_POSITION) hasPositionArray = true;
+			}
+		}
+		if (num_vertices > 0 && !hasPositionArray)
+			return fail("missing IQM_POSITION vertex array");
 
 		Meshes.Resize(num_meshes);
 		Triangles.Resize(num_triangles);
 		Joints.Resize(num_joints);
 		Poses.Resize(num_poses);
 		Anims.Resize(num_anims);
-		Bounds.Resize(num_frames);
-		VertexArrays.Resize(num_vertexarrays);
 		NumVertices = num_vertices;
 
-		reader.SeekTo(ofs_meshes);
+		if (num_meshes > 0 && ofs_meshes > 0)
+			reader.SeekTo(ofs_meshes);
 		for (IQMMesh& mesh : Meshes)
 		{
 			mesh.Name = reader.ReadName(text);
@@ -138,18 +389,24 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 			mesh.NumVertices = reader.ReadUInt32();
 			mesh.FirstTriangle = reader.ReadUInt32();
 			mesh.NumTriangles = reader.ReadUInt32();
+			if (uint64_t(mesh.FirstVertex) + mesh.NumVertices > num_vertices || uint64_t(mesh.FirstTriangle) + mesh.NumTriangles > num_triangles)
+				return fail("mesh vertex or triangle range out of bounds");
 			mesh.Skin = LoadSkin(path, mesh.Material.GetChars());
 		}
 
-		reader.SeekTo(ofs_triangles);
+		if (num_triangles > 0 && ofs_triangles > 0)
+			reader.SeekTo(ofs_triangles);
 		for (IQMTriangle& triangle : Triangles)
 		{
 			triangle.Vertex[0] = reader.ReadUInt32();
 			triangle.Vertex[1] = reader.ReadUInt32();
 			triangle.Vertex[2] = reader.ReadUInt32();
+			if (triangle.Vertex[0] >= num_vertices || triangle.Vertex[1] >= num_vertices || triangle.Vertex[2] >= num_vertices)
+				return fail("triangle vertex index out of bounds");
 		}
 
-		reader.SeekTo(ofs_joints);
+		if (num_joints > 0 && ofs_joints > 0)
+			reader.SeekTo(ofs_joints);
 		for (int i = 0; i < Joints.SSize(); i++)
 		{
 			IQMJoint& joint = Joints[i];
@@ -186,11 +443,11 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 			}
 			else if(joint.Parent >= i)
 			{
-				I_FatalError("Joint child comes before parent in IQM Model");
+				return fail("joint child comes before parent");
 			}
 			else if(joint.Parent >= Joints.SSize())
 			{
-				I_FatalError("Joint parent index out of bounds in IQM Model");
+				return fail("joint parent index out of bounds");
 			}
 			else
 			{
@@ -201,16 +458,21 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 			}
 		}
 
-		reader.SeekTo(ofs_poses);
+		uint64_t channelsPerFrame = 0;
+		if (num_poses > 0 && ofs_poses > 0)
+			reader.SeekTo(ofs_poses);
 		for (IQMPose& pose : Poses)
 		{
 			pose.Parent = reader.ReadInt32();
 			pose.ChannelMask = reader.ReadUInt32();
+			for (int b = 0; b < 10; ++b)
+				if (pose.ChannelMask & (1u << b)) ++channelsPerFrame;
 			for (int i = 0; i < 10; i++) pose.ChannelOffset[i] = reader.ReadFloat();
 			for (int i = 0; i < 10; i++) pose.ChannelScale[i] = reader.ReadFloat();
 		}
 
-		reader.SeekTo(ofs_anims);
+		if (num_anims > 0 && ofs_anims > 0)
+			reader.SeekTo(ofs_anims);
 		for(unsigned i = 0; i < Anims.Size(); i++)
 		{
 			IQMAnim& anim = Anims[i];
@@ -221,6 +483,8 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 			anim.NumFrames = reader.ReadUInt32();
 			anim.Framerate = reader.ReadFloat();
 			anim.Loop = !!(reader.ReadUInt32() & 1);
+			if (num_frames > 0 && uint64_t(anim.FirstFrame) + anim.NumFrames > num_frames)
+				return fail("animation frame range out of bounds");
 		}
 
 		baseframe.Resize(num_joints);
@@ -250,8 +514,21 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 			}
 		}
 
-		TRSData.Resize(num_frames * num_poses);
-		reader.SeekTo(ofs_frames);
+		if (num_frames > 0 && num_poses > 0)
+		{
+			uint64_t frameBytes = uint64_t(num_frames) * channelsPerFrame * sizeof(uint16_t);
+			if (!reader.HasRange(ofs_frames, frameBytes, 124))
+			{
+				secErr.Format("frames section (ofs=%u, bytes=%llu) out of file bounds (%d bytes)", ofs_frames, (unsigned long long)frameBytes, length);
+				return fail(secErr.GetChars());
+			}
+			TRSData.Resize(num_frames * num_poses);
+			reader.SeekTo(ofs_frames);
+		}
+		else
+		{
+			TRSData.Clear();
+		}
 		for (uint32_t i = 0; i < num_frames; i++)
 		{
 			for (uint32_t j = 0; j < num_poses; j++)
@@ -289,7 +566,10 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 			std::copy(Joints.begin(), Joints.end(), TRSData.begin());
 		}
 
-		reader.SeekTo(ofs_bounds);
+		const bool hasFileBounds = (ofs_bounds > 0 && num_frames > 0);
+		Bounds.Resize(hasFileBounds ? num_frames : 0);
+		if (hasFileBounds)
+			reader.SeekTo(ofs_bounds);
 		for (IQMBounds& bound : Bounds)
 		{
 			bound.BBMins[0] = reader.ReadFloat();
@@ -318,72 +598,100 @@ bool IQMModel::Load(const char* path, int lumpnum, const char* buffer, int lengt
 			}
 		}
 
-		reader.SeekTo(ofs_vertexarrays);
-		for (IQMVertexArray& vertexArray : VertexArrays)
-		{
-			vertexArray.Type = (IQMVertexArrayType)reader.ReadUInt32();
-			vertexArray.Flags = reader.ReadUInt32();
-			vertexArray.Format = (IQMVertexArrayFormat)reader.ReadUInt32();
-			vertexArray.Size = reader.ReadUInt32();
-			vertexArray.Offset = reader.ReadUInt32();
-		}
-
 		InitRigidArmProfile();
-		LoadGeometryFromReader(reader);
+		FString geomErr;
+		if (!LoadGeometryFromReader(reader, hasFileBounds, geomErr))
+			return fail(geomErr.GetChars());
+		if (!hasFileBounds)
+			ComputeFallbackBounds();
 		return true;
 	}
 	catch (IQMReadErrorException)
 	{
-		return false;
+		return fail("unexpected end of file or invalid string offset");
 	}
 }
 
-void IQMModel::LoadGeometryFromReader(IQMFileReader& reader)
+bool IQMModel::LoadGeometryFromReader(IQMFileReader& reader, bool accumulateRestBounds, FString& outError)
 {
-	if (mGeometryLoaded) return;
+	if (mGeometryLoaded) return true;
 	Vertices.Resize(NumVertices);
+	if (NumVertices > 0)
+		std::memset(Vertices.Data(), 0, Vertices.Size() * sizeof(FModelVertex));
 	for (IQMVertexArray& vertexArray : VertexArrays)
 	{
+		if (NumVertices == 0) continue;
+		size_t fmtBytes = IQMFormatByteSize(vertexArray.Format);
+		uint64_t stride = uint64_t(vertexArray.Size) * uint64_t(fmtBytes);
+		if (vertexArray.Offset == 0 || fmtBytes == 0 || vertexArray.Size == 0 || !reader.HasRange(vertexArray.Offset, uint64_t(NumVertices) * stride, 124))
+		{
+			outError.Format("vertex array (type=%u, ofs=%u) out of file bounds", (unsigned)vertexArray.Type, vertexArray.Offset);
+			return false;
+		}
 		reader.SeekTo(vertexArray.Offset);
 		if (vertexArray.Type == IQM_POSITION)
 		{
-			LoadPosition(reader, vertexArray);
+			if (!LoadPosition(reader, vertexArray, accumulateRestBounds, outError)) return false;
 		}
 		else if (vertexArray.Type == IQM_TEXCOORD)
 		{
-			LoadTexcoord(reader, vertexArray);
+			if (!LoadTexcoord(reader, vertexArray, outError)) return false;
 		}
 		else if (vertexArray.Type == IQM_NORMAL)
 		{
-			LoadNormal(reader, vertexArray);
+			if (!LoadNormal(reader, vertexArray, outError)) return false;
 		}
 		else if (vertexArray.Type == IQM_BLENDINDEXES)
 		{
-			LoadBlendIndexes(reader, vertexArray);
+			if (!LoadBlendIndexes(reader, vertexArray, outError)) return false;
 		}
 		else if (vertexArray.Type == IQM_BLENDWEIGHTS)
 		{
-			LoadBlendWeights(reader, vertexArray);
+			if (!LoadBlendWeights(reader, vertexArray, outError)) return false;
+		}
+	}
+	if (Joints.Size() > 0)
+	{
+		for (const FModelVertex& v : Vertices)
+		{
+			for (int k = 0; k < 4; ++k)
+			{
+				if (v.boneweight[k] > 0 && v.boneselector[k] >= Joints.Size())
+				{
+					outError.Format("vertex blend bone index %u out of bounds (num_joints=%u)", (unsigned)v.boneselector[k], Joints.Size());
+					return false;
+				}
+			}
 		}
 	}
 	mGeometryLoaded = true;
+	return true;
 }
 
 void IQMModel::LoadGeometry()
 {
-	if (mGeometryLoaded) return;
+	if (mGeometryLoaded || mLoadFailed || mLumpNum < 0) return;
+	FString err;
 	try
 	{
 		auto lumpdata = fileSystem.ReadFile(mLumpNum);
 		IQMFileReader reader(lumpdata.data(), (int)lumpdata.size());
-		LoadGeometryFromReader(reader);
+		if (!LoadGeometryFromReader(reader, false, err))
+		{
+			FString name = DescribeIQMName(mFileName, mModelPath.GetChars(), mLumpNum);
+			Printf(PRINT_HIGH, "LoadIQM: '%s': %s (skipping model)\n", name.GetChars(), err.GetChars());
+			ResetFailedLoad();
+		}
 	}
 	catch (IQMReadErrorException)
 	{
+		FString name = DescribeIQMName(mFileName, mModelPath.GetChars(), mLumpNum);
+		Printf(PRINT_HIGH, "LoadIQM: '%s': unexpected end of file while reading geometry (skipping model)\n", name.GetChars());
+		ResetFailedLoad();
 	}
 }
 
-void IQMModel::LoadPosition(IQMFileReader& reader, const IQMVertexArray& vertexArray)
+bool IQMModel::LoadPosition(IQMFileReader& reader, const IQMVertexArray& vertexArray, bool accumulateRestBounds, FString& outError)
 {
 	float lu = 0.0f, lv = 0.0f, lindex = -1.0f;
 	if (vertexArray.Format == IQM_FLOAT && vertexArray.Size == 3)
@@ -397,7 +705,10 @@ void IQMModel::LoadPosition(IQMFileReader& reader, const IQMVertexArray& vertexA
 			v.lu = lu;
 			v.lv = lv;
 			v.lindex = lindex;
-			if (!mHasBounds)
+			if (!accumulateRestBounds)
+			{
+			}
+			else if (!mHasBounds)
 			{
 				mBoundsMin[0] = mBoundsMax[0] = v.x;
 				mBoundsMin[1] = mBoundsMax[1] = v.y;
@@ -417,11 +728,13 @@ void IQMModel::LoadPosition(IQMFileReader& reader, const IQMVertexArray& vertexA
 	}
 	else
 	{
-		I_FatalError("Unsupported IQM_POSITION vertex format");
+		outError = "unsupported IQM_POSITION vertex format";
+		return false;
 	}
+	return true;
 }
 
-void IQMModel::LoadTexcoord(IQMFileReader& reader, const IQMVertexArray& vertexArray)
+bool IQMModel::LoadTexcoord(IQMFileReader& reader, const IQMVertexArray& vertexArray, FString& outError)
 {
 	if (vertexArray.Format == IQM_FLOAT && vertexArray.Size == 2)
 	{
@@ -433,11 +746,13 @@ void IQMModel::LoadTexcoord(IQMFileReader& reader, const IQMVertexArray& vertexA
 	}
 	else
 	{
-		I_FatalError("Unsupported IQM_TEXCOORD vertex format");
+		outError = "unsupported IQM_TEXCOORD vertex format";
+		return false;
 	}
+	return true;
 }
 
-void IQMModel::LoadNormal(IQMFileReader& reader, const IQMVertexArray& vertexArray)
+bool IQMModel::LoadNormal(IQMFileReader& reader, const IQMVertexArray& vertexArray, FString& outError)
 {
 	if (vertexArray.Format == IQM_FLOAT && vertexArray.Size == 3)
 	{
@@ -452,11 +767,13 @@ void IQMModel::LoadNormal(IQMFileReader& reader, const IQMVertexArray& vertexArr
 	}
 	else
 	{
-		I_FatalError("Unsupported IQM_NORMAL vertex format");
+		outError = "unsupported IQM_NORMAL vertex format";
+		return false;
 	}
+	return true;
 }
 
-void IQMModel::LoadBlendIndexes(IQMFileReader& reader, const IQMVertexArray& vertexArray)
+bool IQMModel::LoadBlendIndexes(IQMFileReader& reader, const IQMVertexArray& vertexArray, FString& outError)
 {
 	if (vertexArray.Format == IQM_UBYTE && vertexArray.Size == 4)
 	{
@@ -477,16 +794,23 @@ void IQMModel::LoadBlendIndexes(IQMFileReader& reader, const IQMVertexArray& ver
 			int y = reader.ReadInt32();
 			int z = reader.ReadInt32();
 			int w = reader.ReadInt32();
+			if (x < 0 || x > 255 || y < 0 || y > 255 || z < 0 || z > 255 || w < 0 || w > 255)
+			{
+				outError = "IQM_BLENDINDEXES int index outside uint8 range";
+				return false;
+			}
 			v.SetBoneSelector(x, y, z, w);
 		}
 	}
 	else
 	{
-		I_FatalError("Unsupported IQM_BLENDINDEXES vertex format");
+		outError = "unsupported IQM_BLENDINDEXES vertex format";
+		return false;
 	}
+	return true;
 }
 
-void IQMModel::LoadBlendWeights(IQMFileReader& reader, const IQMVertexArray& vertexArray)
+bool IQMModel::LoadBlendWeights(IQMFileReader& reader, const IQMVertexArray& vertexArray, FString& outError)
 {
 	if (vertexArray.Format == IQM_UBYTE && vertexArray.Size == 4)
 	{
@@ -512,8 +836,10 @@ void IQMModel::LoadBlendWeights(IQMFileReader& reader, const IQMVertexArray& ver
 	}
 	else
 	{
-		I_FatalError("Unsupported IQM_BLENDWEIGHTS vertex format");
+		outError = "unsupported IQM_BLENDWEIGHTS vertex format";
+		return false;
 	}
+	return true;
 }
 
 void IQMModel::UnloadGeometry()
@@ -569,6 +895,7 @@ double IQMModel::FindFramerate(FName name)
 void IQMModel::RenderFrame(FModelRenderer* renderer, FGameTexture* skin, int frame1, int frame2, double inter, FTranslationID translation, const FTextureID* surfaceskinids, int boneStartPosition)
 {
 	EnsureLoaded();
+	if (mLoadFailed || Meshes.Size() == 0) return;
 
 	int effectiveBoneStart = boneStartPosition;
 	if (effectiveBoneStart < 0 && boneData.Size() > 0 && !mCachedBonesAreIdentity)
@@ -631,9 +958,11 @@ void IQMModel::RenderFrame(FModelRenderer* renderer, FGameTexture* skin, int fra
 void IQMModel::BuildVertexBuffer(FModelRenderer* renderer)
 {
 	EnsureLoaded();
+	if (mLoadFailed) return;
 	if (!GetVertexBuffer(renderer->GetType()))
 	{
 		LoadGeometry();
+		if (mLoadFailed) return;
 
 		auto vbuf = renderer->CreateVertexBuffer(true, true);
 		SetVertexBuffer(renderer->GetType(), vbuf);

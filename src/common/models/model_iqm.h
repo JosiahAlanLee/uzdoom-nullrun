@@ -155,19 +155,22 @@ public:
 
 private:
 	void LoadGeometry();
-	void LoadGeometryFromReader(IQMFileReader& reader);
+	bool LoadGeometryFromReader(IQMFileReader& reader, bool accumulateRestBounds, FString& outError);
 	void UnloadGeometry();
+	void ResetFailedLoad();
+	void ComputeFallbackBounds();
 
-	void LoadPosition(IQMFileReader& reader, const IQMVertexArray& vertexArray);
-	void LoadTexcoord(IQMFileReader& reader, const IQMVertexArray& vertexArray);
-	void LoadNormal(IQMFileReader& reader, const IQMVertexArray& vertexArray);
-	void LoadBlendIndexes(IQMFileReader& reader, const IQMVertexArray& vertexArray);
-	void LoadBlendWeights(IQMFileReader& reader, const IQMVertexArray& vertexArray);
+	bool LoadPosition(IQMFileReader& reader, const IQMVertexArray& vertexArray, bool accumulateRestBounds, FString& outError);
+	bool LoadTexcoord(IQMFileReader& reader, const IQMVertexArray& vertexArray, FString& outError);
+	bool LoadNormal(IQMFileReader& reader, const IQMVertexArray& vertexArray, FString& outError);
+	bool LoadBlendIndexes(IQMFileReader& reader, const IQMVertexArray& vertexArray, FString& outError);
+	bool LoadBlendWeights(IQMFileReader& reader, const IQMVertexArray& vertexArray, FString& outError);
 
 	int mLumpNum = -1;
 	FString mModelPath;
 	bool mHeaderLoaded = false;
 	bool mGeometryLoaded = false;
+	bool mLoadFailed = false;
 
 	TMap<FName, int> NamedAnimations;
 	TMap<FName, int> NamedJoints;
@@ -359,6 +362,13 @@ public:
 		if (newPos < 0 || newPos > length)
 			throw IQMReadErrorException();
 		pos = newPos;
+	}
+
+	int Length() const { return length; }
+
+	bool HasRange(uint64_t offset, uint64_t byteCount, uint64_t minOffset = 0) const
+	{
+		return length >= 0 && offset >= minOffset && offset <= (uint64_t)length && byteCount <= (uint64_t)length - offset;
 	}
 
 private:

@@ -943,6 +943,114 @@ CVAR (Flag, compat_transfersecret,		compatflags2, COMPATF2_TRANSFERSECRET);
 
 CVAR(Bool, vid_activeinbackground, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 
+static int nr_capture_written = 0;
+static int nr_capture_last_tic = -1;
+
+CUSTOM_CVAR(String, nr_capture_prefix, "", CVAR_NOINITCALL)
+{
+	nr_capture_written = 0;
+	nr_capture_last_tic = -1;
+}
+CUSTOM_CVAR(Int, nr_capture_start, 0, CVAR_NOINITCALL)
+{
+	nr_capture_written = 0;
+	nr_capture_last_tic = -1;
+}
+CUSTOM_CVAR(Int, nr_capture_count, 0, CVAR_NOINITCALL)
+{
+	nr_capture_written = 0;
+	nr_capture_last_tic = -1;
+}
+
+bool NR_CapturePending()
+{
+	const char *pfx = nr_capture_prefix;
+	return nr_capture_count > 0 && pfx != nullptr && pfx[0] != '\0' && nr_capture_written < nr_capture_count;
+}
+
+CCMD(nr_capture)
+{
+	if (argv.argc() == 2 && (!stricmp(argv[1], "off") || !stricmp(argv[1], "stop") || !strcmp(argv[1], "0")))
+	{
+		nr_capture_count = 0;
+		nr_capture_written = 0;
+		nr_capture_last_tic = -1;
+		Printf(PRINT_NONOTIFY, "NR_CAPTURE stopped\n");
+		return;
+	}
+	if (argv.argc() < 3 || argv.argc() > 4)
+	{
+		Printf(PRINT_NONOTIFY, "Usage: nr_capture <prefix> <count> [start_tic] | nr_capture off\n");
+		if (NR_CapturePending())
+		{
+			Printf(PRINT_NONOTIFY, "Active: prefix='%s' start=%d count=%d written=%d\n",
+				(const char*)nr_capture_prefix, (int)nr_capture_start, (int)nr_capture_count, nr_capture_written);
+		}
+		return;
+	}
+	int count = 0;
+	int startTic = 0;
+	if (!C_IsValidInt(argv[2], count) || count <= 0)
+	{
+		Printf(PRINT_NONOTIFY, "nr_capture: invalid tic count '%s' (must be > 0)\n", argv[2]);
+		return;
+	}
+	if (argv.argc() >= 4 && (!C_IsValidInt(argv[3], startTic) || startTic < 0))
+	{
+		Printf(PRINT_NONOTIFY, "nr_capture: invalid start tic '%s' (must be >= 0)\n", argv[3]);
+		return;
+	}
+	nr_capture_prefix = argv[1];
+	nr_capture_start = startTic;
+	nr_capture_count = count;
+	nr_capture_written = 0;
+	nr_capture_last_tic = -1;
+	Printf(PRINT_NONOTIFY, "NR_CAPTURE armed: prefix='%s' start_tic=%d count=%d\n", argv[1], startTic, count);
+}
+
+// 12-02 Claude: forward declaration for nr_capture (WritePNGfile is defined in m_misc.cpp, not declared in a header)
+void WritePNGfile (FileWriter *file, const uint8_t *buffer, const PalEntry *palette, ESSType color_type, int width, int height, int pitch, float gamma);
+
+static void NR_CaptureFrame(int tic)
+{
+	if (!NR_CapturePending() || tic < nr_capture_start || tic == nr_capture_last_tic)
+		return;
+	if (nodrawers || screen == nullptr)
+		return;
+	FString outpath;
+	outpath.Format("%s-%d.png", (const char*)nr_capture_prefix, tic);
+	ptrdiff_t slash = outpath.LastIndexOfAny("/\\");
+	if (slash > 0)
+	{
+		FString dir = outpath.Left((size_t)slash + 1);
+		CreatePath(dir.GetChars());
+	}
+	int pitch = 0;
+	ESSType color_type = SS_RGB;
+	float gamma = 1.0f;
+	auto buffer = screen->GetScreenshotBuffer(pitch, color_type, gamma);
+	if (buffer.Size() == 0)
+	{
+		Printf(PRINT_NONOTIFY, "NR_CAPTURE error: empty screenshot buffer at tic %d\n", tic);
+		return;
+	}
+	FileWriter *file = FileWriter::Open(outpath.GetChars());
+	if (file == nullptr)
+	{
+		Printf(PRINT_NONOTIFY, "NR_CAPTURE error: could not open '%s'\n", outpath.GetChars());
+		return;
+	}
+	WritePNGfile(file, buffer.Data(), nullptr, color_type,
+		screen->GetWidth(), screen->GetHeight(), pitch, gamma);
+	delete file;
+	nr_capture_last_tic = tic;
+	++nr_capture_written;
+	if (nr_capture_written >= nr_capture_count)
+	{
+		Printf(PRINT_NONOTIFY, "NR_CAPTURE complete: wrote %d frames (last=%s)\n", nr_capture_written, outpath.GetChars());
+	}
+}
+
 EXTERN_CVAR(Bool, r_drawvoxels)
 EXTERN_CVAR(Int, gl_tonemap)
 static uint32_t GetCaps()
@@ -1332,7 +1440,7 @@ void D_Display ()
 	if (nodrawers || screen == NULL)
 		return; 				// for comparative timing / profiling
 
-	if (!AppActive && !setmodeneeded && !vid_activeinbackground)
+	if (!AppActive && !setmodeneeded && !vid_activeinbackground && !NR_CapturePending())
 	{
 		return;
 	}
@@ -1389,7 +1497,18 @@ void D_Display ()
 	}
 
 	// [RH] Allow temporarily disabling wipes
-	if (LoadingCardVisible)
+	if (NR_CapturePending())
+	{
+		if (LoadingCardVisible)
+		{
+			Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_RELEASE_BEGIN\n");
+			Printf(PRINT_NONOTIFY, "NR_BOOT_CARD_RELEASE_END\n");
+			LoadingCardVisible = false;
+		}
+		wipestart = nullptr;
+		wipegamestate = gamestate;
+	}
+	else if (LoadingCardVisible)
 	{
 		wipestart = screen->WipeStartScreen();
 		wipe_type = wipe_LoadingFade;
@@ -1700,6 +1819,8 @@ void D_DoomLoop ()
 				lasttic = gametic;
 				I_StartFrame ();
 			}
+			const bool capturePending = NR_CapturePending();
+			const int prevGametic = gametic;
 			I_SetFrameTime();
 
 			if (NRPlate::Active) NRPlate::Tick();
@@ -1708,7 +1829,12 @@ void D_DoomLoop ()
 			// Update display, next frame, with current state.
 			I_StartTic ();
 			D_ProcessEvents();
-			D_Display ();
+			if (!capturePending || gametic != prevGametic)
+			{
+				struct DetScope { bool on; DetScope(bool a, int t) : on(a) { if (on) I_SetDeterministicTicTime(true, t, GameTicRate); } ~DetScope() { if (on) I_SetDeterministicTicTime(false, 0, GameTicRate); } } detScope(capturePending, gametic);
+				D_Display ();
+				if (capturePending) NR_CaptureFrame(gametic);
+			}
 			S_UpdateMusic();
 
 			if (gameloop_abort)

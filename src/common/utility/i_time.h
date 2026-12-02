@@ -80,3 +80,5 @@ double GetDeltaTime(bool current = false);
 double GetPhysicsTimeStep();
 void ClearPrevTime();
 void SetDeltaTime();
+void I_ClampFrameTic(int targetTic, double const ticrate = GameTicRate);
+void I_SetDeterministicTicTime(bool enabled, int tic, double const ticrate = GameTicRate);
