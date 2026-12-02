@@ -33,7 +33,7 @@ namespace {
  bool Fill(SoundStream*,void* buffer,int bytes,void*){
   auto a=std::chrono::steady_clock::now();auto cpu=CpuTime();int n=bytes/(2*sizeof(float));
   NRScoreInputs p{section.load(),intensity.load(),menace.load(),room.load(),seed.load()};
-  dsp->Process(static_cast<float*>(buffer),n,p);
+  dsp->Process(static_cast<float*>(buffer),n,p,S_GetHFComfort());
   auto wall=(unsigned long long)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-a).count();
   cpuNs.fetch_add(CpuTime()-cpu);calls.fetch_add(1);frames.fetch_add(n);if(wall>n*1000000000ull/48000)late.fetch_add(1);
   auto old=wallMaxNs.load();while(old<wall&&!wallMaxNs.compare_exchange_weak(old,wall)){}
@@ -54,7 +54,7 @@ namespace NRHeavy {
   if(stream){stream->SetVolume(.68f*gain.load());return;}if(failed)return;
   const bool keepPaused=paused;S_StopMusic(true);paused=keepPaused;current=want;dsp=std::make_unique<NRHeavyDSP>(48000,want);if(!dsp->Ready()){dsp.reset();return;}
   calls=0;frames=0;cpuNs=0;wallMaxNs=0;late=0;underruns=0;
-  stream=S_CreateCustomStream(16384,48000,2,MusicSamplesFloat,Fill,nullptr);
+  stream=S_CreateCustomStream(16384,48000,2,MusicSamplesFloat,Fill,nullptr,true);
   observed.store(stream);if(stream)stream->SetPaused(paused);
   if(!stream){dsp.reset();failed=true;}
   Printf(static_cast<PrintFlag>(PRINT_LOG|PRINT_NONOTIFY),"NR_HEAVY_START ok=%d rate=48000 mode=2 score=%d name=%s\n",stream!=nullptr,current,NRScoreName(current));

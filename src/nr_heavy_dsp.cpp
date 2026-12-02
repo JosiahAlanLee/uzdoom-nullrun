@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nr_heavy_dsp.h"
+#include "nr_hf_comfort_dsp.h"
 #include "Heavy_nr_score.h"
 #include "Heavy_nr_todi.h"
 #include "Heavy_nr_darbari.h"
@@ -57,11 +58,12 @@ static const struct { const char* name; float gain; double bpm; HeavyContextInte
 double NRScoreBPM(int score){return score>=0&&score<NR_SCORE_COUNT?Scores[score].bpm:120.;}
 const char* NRScoreName(int score){return score>=0&&score<NR_SCORE_COUNT?Scores[score].name:"?";}
 NRHeavyDSP::NRHeavyDSP(double rate,int score){
+ sampleRate=rate>0.?rate:48000.;
  score=std::clamp(score,0,NR_SCORE_COUNT-1);gain=Scores[score].gain;
  context=Scores[score].make(rate,64,16,0);
 }
 NRHeavyDSP::~NRHeavyDSP(){if(context)hv_delete(context);}
-void NRHeavyDSP::Process(float* out,int frames,const NRScoreInputs& p){
+void NRHeavyDSP::Process(float* out,int frames,const NRScoreInputs& p,float hfComfort){
  if(!context){std::memset(out,0,frames*2*sizeof(float));return;}
  const float values[]={p.section,p.intensity,p.menace,p.room,p.seed};
  const float old[]={previous.section,previous.intensity,previous.menace,previous.room,previous.seed};
@@ -71,4 +73,9 @@ void NRHeavyDSP::Process(float* out,int frames,const NRScoreInputs& p){
  // Use the same 64-frame quantum as Pd, also for arbitrary backend buffer sizes.
  for(int at=0;at<frames;){int n=std::min(64,frames-at);hv_processInlineInterleaved(context,nullptr,out+at*2,n);at+=n;}
  if(gain!=1.f)for(int k=0;k<frames*2;k++)out[k]*=gain;
+ const float target=NRHFComfortClamp(hfComfort);
+ if(target>0.f||comfortFilter){
+  if(!comfortFilter)comfortFilter=std::make_unique<NRHFComfortFilter>(sampleRate,2);
+  if(!comfortFilter->Process(out,frames,target))comfortFilter.reset();
+ }
 }

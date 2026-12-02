@@ -40,6 +40,9 @@ OptionMenu SoundOptionsSimple protected
 	StaticText " "
 	Slider "$SNDMNU_MENUVOLUME",		"snd_menuvolume", 0, 1, 0.05, 2
 	StaticText " "
+	Slider "High-frequency comfort",	"nr_hf_comfort", 0, 1, 0.05, 0, "", 0, Gray, 100, "$VALFORMAT_PERCENT"
+	Tooltip "Softens bright and metallic sounds (helpful for tinnitus or sound sensitivity)."
+	StaticText " "
 	Option "$SNDMNU_MIDIDEVICE",		"snd_mididevice", "MidiDevices"
 	Command "$SNDMNU_RESTART",			"snd_reset"
 }

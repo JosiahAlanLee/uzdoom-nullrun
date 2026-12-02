@@ -1,4 +1,5 @@
 #include "nr_heavy.h"
+#include "nr_hf_comfort_dsp.h"
 /*
 ** oalsound.cpp
 **
@@ -239,6 +240,7 @@ class OpenALSoundStream : public SoundStream
 	ALfloat Volume;
 	uint64_t Offset = 0;
 	std::mutex Mutex;
+	bool HFComfortBypass = false;
 
 	bool SetupSource()
 	{
@@ -269,8 +271,12 @@ class OpenALSoundStream : public SoundStream
 		{
 			alSourcef(Source, AL_ROOM_ROLLOFF_FACTOR, 0.f);
 			alSourcef(Source, AL_AIR_ABSORPTION_FACTOR, 0.f);
-			alSourcei(Source, AL_DIRECT_FILTER, AL_FILTER_NULL);
 			alSource3i(Source, AL_AUXILIARY_SEND_FILTER, 0, 0, AL_FILTER_NULL);
+		}
+		if(Renderer->HasEFXFilters)
+		{
+			ALuint directFilter = (!HFComfortBypass && Renderer->ComfortFilter) ? Renderer->ComfortFilter : AL_FILTER_NULL;
+			alSourcei(Source, AL_DIRECT_FILTER, directFilter);
 		}
 		if(Renderer->AL.EXT_SOURCE_RADIUS)
 			alSourcef(Source, AL_SOURCE_RADIUS, 0.f);
@@ -310,6 +316,8 @@ public:
 		{
 			alSourceRewind(Source);
 			alSourcei(Source, AL_BUFFER, 0);
+			if(Renderer->HasEFXFilters)
+				alSourcei(Source, AL_DIRECT_FILTER, AL_FILTER_NULL);
 
 			Renderer->FreeSfx.Push(Source);
 			Source = 0;
@@ -383,6 +391,22 @@ public:
 		if(Renderer->AL.SOFT_UHJ)
 			alSourcef(Source, AL_SUPER_STEREO_WIDTH_SOFT, *snd_superstereowidth);
 		getALError();
+	}
+
+	void SetHFComfortBypass(bool bypass) override
+	{
+		std::lock_guard<std::mutex> lock(Renderer->StreamLock);
+		HFComfortBypass = bypass;
+		ApplyHFComfortFilterLocked();
+	}
+
+	void ApplyHFComfortFilterLocked()
+	{
+		if(Source && Renderer->HasEFXFilters)
+		{
+			ALuint directFilter = (!HFComfortBypass && Renderer->ComfortFilter) ? Renderer->ComfortFilter : AL_FILTER_NULL;
+			alSourcei(Source, AL_DIRECT_FILTER, directFilter);
+		}
 	}
 
 	virtual bool SetPaused(bool pause)
@@ -628,7 +652,7 @@ static void LoadALCFunc(ALCdevice *device, const char *name, T *x)
 #define LOAD_FUNC(x)  (LoadALFunc(#x, &x))
 #define LOAD_DEV_FUNC(d, x)  (LoadALCFunc(d, #x, &x))
 OpenALSoundRenderer::OpenALSoundRenderer()
-	: QuitThread(false), Device(NULL), Context(NULL), SFXPaused(0), PrevEnvironment(NULL), EnvSlot(0)
+	: QuitThread(false), Device(NULL), Context(NULL), SFXPaused(0), PrevEnvironment(NULL), EnvSlot(0), HasEFXFilters(false), ComfortFilter(0), AppliedComfort(0.f)
 {
 	EnvFilters[0] = EnvFilters[1] = 0;
 
@@ -810,6 +834,21 @@ OpenALSoundRenderer::OpenALSoundRenderer()
 	DPrintf(DMSG_NOTIFY, "  Allocated " TEXTCOLOR_BLUE"%u" TEXTCOLOR_NORMAL" sources\n", Sources.Size());
 
 	WasInWater = false;
+	if(ALC.EXT_EFX)
+	{
+		LOAD_FUNC(alGenFilters);
+		LOAD_FUNC(alDeleteFilters);
+		LOAD_FUNC(alIsFilter);
+		LOAD_FUNC(alFilteri);
+		LOAD_FUNC(alFilteriv);
+		LOAD_FUNC(alFilterf);
+		LOAD_FUNC(alFilterfv);
+		LOAD_FUNC(alGetFilteri);
+		LOAD_FUNC(alGetFilteriv);
+		LOAD_FUNC(alGetFilterf);
+		LOAD_FUNC(alGetFilterfv);
+		HasEFXFilters = (alGenFilters && alDeleteFilters && alFilteri && alFilterf);
+	}
 	if(*snd_efx && ALC.EXT_EFX)
 	{
 		// EFX function pointers
@@ -824,18 +863,6 @@ OpenALSoundRenderer::OpenALSoundRenderer()
 		LOAD_FUNC(alGetEffectiv);
 		LOAD_FUNC(alGetEffectf);
 		LOAD_FUNC(alGetEffectfv);
-
-		LOAD_FUNC(alGenFilters);
-		LOAD_FUNC(alDeleteFilters);
-		LOAD_FUNC(alIsFilter);
-		LOAD_FUNC(alFilteri);
-		LOAD_FUNC(alFilteriv);
-		LOAD_FUNC(alFilterf);
-		LOAD_FUNC(alFilterfv);
-		LOAD_FUNC(alGetFilteri);
-		LOAD_FUNC(alGetFilteriv);
-		LOAD_FUNC(alGetFilterf);
-		LOAD_FUNC(alGetFilterfv);
 
 		LOAD_FUNC(alGenAuxiliaryEffectSlots);
 		LOAD_FUNC(alDeleteAuxiliaryEffectSlots);
@@ -958,6 +985,11 @@ OpenALSoundRenderer::~OpenALSoundRenderer()
 	}
 	EnvEffects.Clear();
 
+	if(ComfortFilter)
+	{
+		alDeleteFilters(1, &ComfortFilter);
+		ComfortFilter = 0;
+	}
 	if(EnvSlot)
 	{
 		alDeleteAuxiliaryEffectSlots(1, &EnvSlot);
@@ -1045,6 +1077,115 @@ void OpenALSoundRenderer::UpdateMusicParams()
 {
 	for(uint32_t i = 0;i < Streams.Size();++i)
 		Streams[i]->UpdateParams();
+}
+
+void OpenALSoundRenderer::UpdateHFComfort()
+{
+	const float comfort = S_GetHFComfort();
+	AppliedComfort = comfort;
+	if(!Device || !HasEFXFilters)
+		return;
+
+	alDeferUpdatesSOFT();
+	if(comfort <= 0.f)
+	{
+		if(EnvSlot)
+		{
+			alFilterf(EnvFilters[0], AL_LOWPASS_GAIN, 1.f);
+			alFilterf(EnvFilters[0], AL_LOWPASS_GAINHF, (WasInWater && *snd_waterreverb) ? 0.125f : 1.f);
+			alFilterf(EnvFilters[1], AL_LOWPASS_GAIN, 1.f);
+			alFilterf(EnvFilters[1], AL_LOWPASS_GAINHF, 1.f);
+		}
+		for(uint32_t i = 0; i < SfxGroup.Size(); ++i)
+		{
+			ALuint source = SfxGroup[i];
+			if(OcclusionFilters.find(source) != OcclusionFilters.end())
+				continue;
+			if(EnvSlot && ReverbSfx.Find(source) < ReverbSfx.Size())
+			{
+				alSourcei(source, AL_DIRECT_FILTER, EnvFilters[0]);
+				alSource3i(source, AL_AUXILIARY_SEND_FILTER, EnvSlot, 0, EnvFilters[1]);
+			}
+			else
+			{
+				alSourcei(source, AL_DIRECT_FILTER, AL_FILTER_NULL);
+			}
+		}
+		for(auto& item : OcclusionFilters)
+			RefreshOcclusionFilter(item.first, item.second);
+		for(uint32_t i = 0; i < FreeSfx.Size(); ++i)
+			alSourcei(FreeSfx[i], AL_DIRECT_FILTER, AL_FILTER_NULL);
+		{
+			std::lock_guard<std::mutex> lock(StreamLock);
+			if(ComfortFilter)
+			{
+				ALuint prev = ComfortFilter;
+				ComfortFilter = 0;
+				for(uint32_t i = 0; i < Streams.Size(); ++i)
+					Streams[i]->ApplyHFComfortFilterLocked();
+				alDeleteFilters(1, &prev);
+			}
+		}
+	}
+	else
+	{
+		const float cfGainHF = NRHFComfortGainHF(comfort);
+		if(!ComfortFilter)
+		{
+			alGenFilters(1, &ComfortFilter);
+			if(getALError() == AL_NO_ERROR && ComfortFilter != 0)
+			{
+				alFilteri(ComfortFilter, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+				if(getALError() != AL_NO_ERROR)
+				{
+					alDeleteFilters(1, &ComfortFilter);
+					ComfortFilter = 0;
+					getALError();
+				}
+			}
+			else
+			{
+				ComfortFilter = 0;
+			}
+		}
+		if(ComfortFilter)
+		{
+			alFilterf(ComfortFilter, AL_LOWPASS_GAIN, 1.f);
+			alFilterf(ComfortFilter, AL_LOWPASS_GAINHF, cfGainHF);
+		}
+		if(EnvSlot)
+		{
+			const float baseDry = (WasInWater && *snd_waterreverb) ? 0.125f : 1.f;
+			alFilterf(EnvFilters[0], AL_LOWPASS_GAIN, 1.f);
+			alFilterf(EnvFilters[0], AL_LOWPASS_GAINHF, baseDry * cfGainHF);
+			alFilterf(EnvFilters[1], AL_LOWPASS_GAIN, 1.f);
+			alFilterf(EnvFilters[1], AL_LOWPASS_GAINHF, cfGainHF);
+		}
+		for(uint32_t i = 0; i < SfxGroup.Size(); ++i)
+		{
+			ALuint source = SfxGroup[i];
+			if(OcclusionFilters.find(source) != OcclusionFilters.end())
+				continue;
+			if(EnvSlot && ReverbSfx.Find(source) < ReverbSfx.Size())
+			{
+				alSourcei(source, AL_DIRECT_FILTER, EnvFilters[0]);
+				alSource3i(source, AL_AUXILIARY_SEND_FILTER, EnvSlot, 0, EnvFilters[1]);
+			}
+			else if(ComfortFilter)
+			{
+				alSourcei(source, AL_DIRECT_FILTER, ComfortFilter);
+			}
+		}
+		for(auto& item : OcclusionFilters)
+			RefreshOcclusionFilter(item.first, item.second);
+		{
+			std::lock_guard<std::mutex> lock(StreamLock);
+			for(uint32_t i = 0; i < Streams.Size(); ++i)
+				Streams[i]->ApplyHFComfortFilterLocked();
+		}
+	}
+	alProcessUpdatesSOFT();
+	getALError();
 }
 
 unsigned int OpenALSoundRenderer::GetMSLength(SoundHandle sfx)
@@ -1322,10 +1463,14 @@ FISoundChannel *OpenALSoundRenderer::StartSound(SoundHandle sfx, float vol, floa
 		}
 		else
 		{
-			alSourcei(source, AL_DIRECT_FILTER, AL_FILTER_NULL);
+			alSourcei(source, AL_DIRECT_FILTER, ComfortFilter ? ComfortFilter : AL_FILTER_NULL);
 			alSource3i(source, AL_AUXILIARY_SEND_FILTER, 0, 0, AL_FILTER_NULL);
 		}
 		alSourcef(source, AL_ROOM_ROLLOFF_FACTOR, 0.f);
+	}
+	else if(HasEFXFilters)
+	{
+		alSourcei(source, AL_DIRECT_FILTER, ComfortFilter ? ComfortFilter : AL_FILTER_NULL);
 	}
 	if(WasInWater && !(chanflags&SNDF_NOREVERB))
 		alSourcef(source, AL_PITCH, pitch * PITCH_MULT);
@@ -1494,10 +1639,14 @@ FISoundChannel *OpenALSoundRenderer::StartSound3D(SoundHandle sfx, SoundListener
 		}
 		else
 		{
-			alSourcei(source, AL_DIRECT_FILTER, AL_FILTER_NULL);
+			alSourcei(source, AL_DIRECT_FILTER, ComfortFilter ? ComfortFilter : AL_FILTER_NULL);
 			alSource3i(source, AL_AUXILIARY_SEND_FILTER, 0, 0, AL_FILTER_NULL);
 		}
 		alSourcef(source, AL_ROOM_ROLLOFF_FACTOR, 0.f);
+	}
+	else if(HasEFXFilters)
+	{
+		alSourcei(source, AL_DIRECT_FILTER, ComfortFilter ? ComfortFilter : AL_FILTER_NULL);
 	}
 	if(WasInWater && !(chanflags&SNDF_NOREVERB))
 		alSourcef(source, AL_PITCH, pitch * PITCH_MULT);
@@ -1605,6 +1754,8 @@ void OpenALSoundRenderer::StopChannel(FISoundChannel *chan)
 
 	alSourceRewind(source);
 	alSourcei(source, AL_BUFFER, 0);
+	if(HasEFXFilters)
+		alSourcei(source, AL_DIRECT_FILTER, AL_FILTER_NULL);
 	getALError();
 
 	uint32_t i;
@@ -1728,11 +1879,18 @@ void OpenALSoundRenderer::Sync(bool sync)
 void OpenALSoundRenderer::RefreshOcclusionFilter(ALuint source, OcclusionState& state)
 {
  float gain=expf(-1.0f*state.Amount), hf=expf(-3.0f*state.Amount);
+ float wetHf = hf;
+ float dryHf = (WasInWater && *snd_waterreverb) ? hf * .125f : hf;
+ if (AppliedComfort > 0.f)
+ {
+  const float cf = NRHFComfortGainHF(AppliedComfort);
+  wetHf *= cf;
+  dryHf *= cf;
+ }
  alFilterf(state.WetFilter,AL_LOWPASS_GAIN,gain);
- alFilterf(state.WetFilter,AL_LOWPASS_GAINHF,hf);
- if (WasInWater && *snd_waterreverb) hf *= .125f;
+ alFilterf(state.WetFilter,AL_LOWPASS_GAINHF,wetHf);
  alFilterf(state.Filter,AL_LOWPASS_GAIN,gain);
- alFilterf(state.Filter,AL_LOWPASS_GAINHF,hf);
+ alFilterf(state.Filter,AL_LOWPASS_GAINHF,dryHf);
  alSourcei(source,AL_DIRECT_FILTER,state.Filter);
  alSource3i(source,AL_AUXILIARY_SEND_FILTER,EnvSlot,0,state.WetFilter);
 }
@@ -1868,10 +2026,11 @@ void OpenALSoundRenderer::UpdateListener(SoundListener *listener)
 				env = S_FindEnvironment(0x1600);
 				LoadReverb(env ? env : DefaultEnvironments[0]);
 
+				const float cf = (AppliedComfort > 0.f) ? NRHFComfortGainHF(AppliedComfort) : 1.f;
 				alFilterf(EnvFilters[0], AL_LOWPASS_GAIN, 1.f);
-				alFilterf(EnvFilters[0], AL_LOWPASS_GAINHF, 0.125f);
+				alFilterf(EnvFilters[0], AL_LOWPASS_GAINHF, (AppliedComfort > 0.f) ? (0.125f * cf) : 0.125f);
 				alFilterf(EnvFilters[1], AL_LOWPASS_GAIN, 1.f);
-				alFilterf(EnvFilters[1], AL_LOWPASS_GAINHF, 1.f);
+				alFilterf(EnvFilters[1], AL_LOWPASS_GAINHF, cf);
 
 				// Apply the updated filters on the sources
 				FSoundChan *schan = soundEngine->GetChannels();
@@ -1907,10 +2066,11 @@ void OpenALSoundRenderer::UpdateListener(SoundListener *listener)
 		{
 			LoadReverb(env);
 
+			const float cf = (AppliedComfort > 0.f) ? NRHFComfortGainHF(AppliedComfort) : 1.f;
 			alFilterf(EnvFilters[0], AL_LOWPASS_GAIN, 1.f);
-			alFilterf(EnvFilters[0], AL_LOWPASS_GAINHF, 1.f);
+			alFilterf(EnvFilters[0], AL_LOWPASS_GAINHF, cf);
 			alFilterf(EnvFilters[1], AL_LOWPASS_GAIN, 1.f);
-			alFilterf(EnvFilters[1], AL_LOWPASS_GAINHF, 1.f);
+			alFilterf(EnvFilters[1], AL_LOWPASS_GAINHF, cf);
 
 			FSoundChan *schan = soundEngine->GetChannels();
 			while (schan)

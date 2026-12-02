@@ -23,11 +23,13 @@
 **
 */
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 
 #include <zmusic.h>
 
+#include "nr_hf_comfort_dsp.h"
 #include "c_cvars.h"
 #include "cmdlib.h"
 #include "i_module.h"
@@ -109,6 +111,28 @@ CUSTOM_CVAR (Float, snd_sfxvolume, 1.f, CVAR_ARCHIVE|CVAR_GLOBALCONFIG|CVAR_NOIN
 	else if (GSnd != NULL)
 	{
 		GSnd->SetSfxVolume (self * snd_mastervolume);
+	}
+}
+
+static std::atomic<float> gHFComfort{0.f};
+
+float S_GetHFComfort()
+{
+	return gHFComfort.load(std::memory_order_relaxed);
+}
+
+CUSTOM_CVAR(Float, nr_hf_comfort, 0.f, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+{
+	const float clamped = NRHFComfortClamp(self);
+	if (self != clamped)
+	{
+		self = clamped;
+		return;
+	}
+	gHFComfort.store(clamped, std::memory_order_relaxed);
+	if (GSnd != NULL)
+	{
+		GSnd->UpdateHFComfort();
 	}
 }
 
@@ -277,6 +301,10 @@ void I_InitSound ()
 		Printf (TEXTCOLOR_RED"Sound init failed. Using nosound.\n");
 	}
 	snd_sfxvolume->Callback ();
+	if (S_GetHFComfort() > 0.f && GSnd != NULL)
+	{
+		GSnd->UpdateHFComfort();
+	}
 }
 
 

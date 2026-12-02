@@ -29,6 +29,7 @@
 #include <memory>
 
 #include "i_sound.h"
+#include "nr_hf_comfort_dsp.h"
 #include "i_music.h"
 #include "printf.h"
 #include "s_playlist.h"
@@ -160,9 +161,12 @@ int MusicEnabled() // int return is for scripting
 //==========================================================================
 
 static std::unique_ptr<SoundStream> musicStream;
+static std::unique_ptr<NRHFComfortFilter> musicComfortFilter;
+static int musicStreamRate = 48000;
+static int musicStreamChannels = 2;
 static TArray<SoundStream*> customStreams;
 
-SoundStream *S_CreateCustomStream(size_t size, int samplerate, int numchannels, MusicCustomStreamType sampletype, StreamCallback cb, void *userdata)
+SoundStream *S_CreateCustomStream(size_t size, int samplerate, int numchannels, MusicCustomStreamType sampletype, StreamCallback cb, void *userdata, bool hfComfortBypass)
 {
 	ChannelConfig chans;
 	if(numchannels == 1)
@@ -176,6 +180,7 @@ SoundStream *S_CreateCustomStream(size_t size, int samplerate, int numchannels, 
 	auto stream = GSnd->CreateStream(cb, int(size), stype, chans, samplerate, userdata);
 	if (stream)
 	{
+		if (hfComfortBypass) stream->SetHFComfortBypass(true);
 		stream->Play(true, 1);
 		customStreams.Push(stream);
 	}
@@ -238,6 +243,15 @@ static bool FillStream(SoundStream* stream, void* buff, int len, void* userdata)
 		memset((char*)buff, 0, len);
 		return false;
 	}
+	const float comfort = S_GetHFComfort();
+	if (comfort > 0.f || musicComfortFilter)
+	{
+		if (!musicComfortFilter)
+			musicComfortFilter = std::make_unique<NRHFComfortFilter>(double(musicStreamRate), musicStreamChannels);
+		const int frames = len / (int(sizeof(float)) * musicStreamChannels);
+		if (!musicComfortFilter->Process(static_cast<float*>(buff), frames, comfort))
+			musicComfortFilter.reset();
+	}
 	return true;
 }
 
@@ -251,9 +265,17 @@ void S_CreateStream()
 	if (!mus_playing.isfloat) fmt.mBufferSize *= 2;
 	if (fmt.mBufferSize > 0) // if buffer size is 0 the library will play the song itself (e.g. Windows system synth.)
 	{
+		musicStream.reset();
+		musicComfortFilter.reset();
+		musicStreamRate = fmt.mSampleRate > 0 ? fmt.mSampleRate : 48000;
+		musicStreamChannels = (fmt.mChannelConfig == ChannelConfig_Mono) ? 1 : 2;
 		// always create a floating point streaming buffer so we can apply replay gain without risk of integer overflows.
 		musicStream.reset(GSnd->CreateStream(FillStream, fmt.mBufferSize, SampleType_Float32, fmt.mChannelConfig, fmt.mSampleRate, nullptr));
-		if (musicStream) musicStream->Play(true, 1);
+		if (musicStream)
+		{
+			musicStream->SetHFComfortBypass(true);
+			musicStream->Play(true, 1);
+		}
 	}
 }
 
@@ -270,6 +292,7 @@ void S_StopStream()
 		musicStream->Stop();
 		musicStream.reset();
 	}
+	musicComfortFilter.reset();
 }
 
 

@@ -59,6 +59,7 @@ public:
 	virtual void SetSfxVolume(float volume);
 	virtual void SetMusicVolume(float volume);
 	virtual void UpdateMusicParams();
+	void UpdateHFComfort() override;
 	virtual SoundHandle LoadSound(uint8_t *sfxdata, int length, int def_loop_start, int def_loop_end);
 	virtual SoundHandle LoadSoundRaw(uint8_t *sfxdata, int length, int frequency, int channels, int bits, int loopstart, int loopend = -1);
 	virtual void UnloadSound(SoundHandle sfx);
@@ -217,6 +218,10 @@ private:
 	ALuint EnvSlot;
 	ALuint EnvFilters[2];
 	EffectMap EnvEffects;
+
+	bool HasEFXFilters;
+	ALuint ComfortFilter;
+	float AppliedComfort;
 
 	bool WasInWater;
 
