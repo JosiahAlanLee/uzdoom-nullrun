@@ -52,6 +52,7 @@ VkHardwareTexture::~VkHardwareTexture()
 
 void VkHardwareTexture::Reset()
 {
+	TexEvict::OnHardwareTextureDestroy(this);
 	if (fb)
 	{
 		if (mappedSWFB)
@@ -110,8 +111,9 @@ void VkHardwareTexture::CreateImage(FTexture *tex, int translation, int flags)
 	{
 		FTextureBuffer texbuffer = tex->CreateTexBuffer(translation, flags | CTF_ProcessData);
 		bool indexed = flags & CTF_Indexed;
-		CreateTexture(texbuffer.mWidth, texbuffer.mHeight,indexed? 1 : 4, indexed? VK_FORMAT_R8_UNORM : VK_FORMAT_B8G8R8A8_UNORM, texbuffer.mBuffer, !indexed);
-		TexEvict::ChargeUpload(tex, texbuffer.mWidth, texbuffer.mHeight, indexed);
+		const int bpp = indexed ? 1 : 4;
+		CreateTexture(texbuffer.mWidth, texbuffer.mHeight, bpp, indexed? VK_FORMAT_R8_UNORM : VK_FORMAT_B8G8R8A8_UNORM, texbuffer.mBuffer, !indexed);
+		TexEvict::ChargeUpload(this, tex, texbuffer.mWidth, texbuffer.mHeight, bpp, !indexed);
 	}
 	else
 	{

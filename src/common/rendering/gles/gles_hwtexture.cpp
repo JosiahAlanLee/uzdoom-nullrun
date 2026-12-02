@@ -225,6 +225,10 @@ unsigned int FHardwareTexture::Bind(int texunit, bool needmipmap)
 		{
 			glGenerateMipmap(GL_TEXTURE_2D);
 			mipmapped = true;
+			if (nrAllocW > 0 && nrAllocH > 0)
+			{
+				TexEvict::UpdateMipmapped(this, nrAllocW, nrAllocH, glTextureBytes > 0 ? glTextureBytes : 4, true);
+			}
 		}
 		if (texunit != 0) glActiveTexture(GL_TEXTURE0);
 		return glTexID;
@@ -330,7 +334,12 @@ bool FHardwareTexture::BindOrCreate(FTexture *tex, int texunit, int clampmode, i
 		}
 		if (!tex->isHardwareCanvas())
 		{
-			TexEvict::ChargeUpload(tex, w, h, (flags & CTF_Indexed) != 0);
+			const int rw = GetTexDimension(w);
+			const int rh = GetTexDimension(h);
+			const int bpp = (glTextureBytes > 0) ? glTextureBytes : 4;
+			nrAllocW = static_cast<uint16_t>(rw);
+			nrAllocH = static_cast<uint16_t>(rh);
+			TexEvict::ChargeUpload(this, tex, rw, rh, bpp, mipmapped);
 		}
 	}
 	if (forcenofilter && clampmode <= CLAMP_XY) clampmode += CLAMP_NOFILTER - CLAMP_NONE;

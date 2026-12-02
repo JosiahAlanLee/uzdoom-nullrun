@@ -8,6 +8,7 @@ class FGameTexture;
 class FTexture;
 class FMaterial;
 class FTextureID;
+class IHardwareTexture;
 
 namespace TexEvict
 {
@@ -16,12 +17,29 @@ namespace TexEvict
 
 	inline bool Enabled() { return g_enabled; }
 
+	// Exact GPU image byte size for uncompressed formats by physical dimensions, BPP, and mipmap chain.
+	inline uint64_t EstimateAllocatedBytes(int w, int h, int bpp, bool mipmapped)
+	{
+		if (w <= 0 || h <= 0 || bpp <= 0) return 0;
+		const uint64_t ubpp = static_cast<uint64_t>(bpp);
+		if (!mipmapped)
+			return static_cast<uint64_t>(w) * static_cast<uint64_t>(h) * ubpp;
+		uint64_t total = 0;
+		uint64_t cw = static_cast<uint64_t>(w);
+		uint64_t ch = static_cast<uint64_t>(h);
+		for (;;)
+		{
+			total += cw * ch * ubpp;
+			if (cw == 1 && ch == 1) break;
+			if (cw > 1) cw >>= 1;
+			if (ch > 1) ch >>= 1;
+		}
+		return total;
+	}
+
 	inline uint64_t EstimateUploadBytes(int w, int h, bool indexed)
 	{
-		if (w <= 0 || h <= 0) return 0;
-		uint64_t pixels = static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
-		if (indexed) return pixels;
-		return (pixels * 4ull * 4ull) / 3ull;
+		return EstimateAllocatedBytes(w, h, indexed ? 1 : 4, !indexed);
 	}
 
 	struct EvictCandidate
@@ -41,11 +59,22 @@ namespace TexEvict
 		uint32_t hysteresisPct; // e.g. 80 -> evict down to 80% of budget
 	};
 
+	struct EvictRejectStats
+	{
+		uint64_t shared = 0;
+		uint64_t canvas = 0;
+		uint64_t pinned = 0;
+		uint64_t young = 0;
+		uint64_t nonimg = 0;
+	};
+
 	// Pure LRU + age-gate + hysteresis planner (also exercised directly by standalone unit checks).
 	size_t PlanEvictions(EvictCandidate* candidates, size_t count, const EvictPlanParams& params, int* outIndices, uint64_t* outExpectedFreed = nullptr);
 
 	void TouchImpl(FGameTexture* tex);
-	void ChargeUploadImpl(FTexture* tex, int w, int h, bool indexed);
+	void ChargeUploadImpl(IHardwareTexture* hwtex, FTexture* tex, int w, int h, int bpp, bool mipmapped);
+	void UpdateMipmappedImpl(IHardwareTexture* hwtex, int w, int h, int bpp, bool mipmapped);
+	void OnHardwareTextureDestroyImpl(IHardwareTexture* hwtex);
 	void OnMaterialCreateImpl(FMaterial* mat);
 	void OnMaterialDeleteImpl(FMaterial* mat);
 	void FrameStartImpl();
@@ -57,10 +86,22 @@ namespace TexEvict
 		TouchImpl(tex);
 	}
 
-	inline void ChargeUpload(FTexture* tex, int w, int h, bool indexed)
+	inline void ChargeUpload(IHardwareTexture* hwtex, FTexture* tex, int w, int h, int bpp, bool mipmapped)
 	{
-		if (!g_enabled || !tex) return;
-		ChargeUploadImpl(tex, w, h, indexed);
+		if (!g_enabled || !hwtex || !tex) return;
+		ChargeUploadImpl(hwtex, tex, w, h, bpp, mipmapped);
+	}
+
+	inline void UpdateMipmapped(IHardwareTexture* hwtex, int w, int h, int bpp, bool mipmapped)
+	{
+		if (!g_enabled || !hwtex) return;
+		UpdateMipmappedImpl(hwtex, w, h, bpp, mipmapped);
+	}
+
+	inline void OnHardwareTextureDestroy(IHardwareTexture* hwtex)
+	{
+		if (!g_enabled || !hwtex) return;
+		OnHardwareTextureDestroyImpl(hwtex);
 	}
 
 	inline void OnMaterialCreate(FMaterial* mat)

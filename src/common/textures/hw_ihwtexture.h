@@ -38,7 +38,7 @@ public:
 	};
 
 	IHardwareTexture() = default;
-	virtual ~IHardwareTexture() = default;
+	virtual ~IHardwareTexture();
 
 	virtual void AllocateBuffer(int w, int h, int texelsize) = 0;
 	virtual uint8_t *MapBuffer() = 0;

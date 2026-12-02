@@ -22,6 +22,7 @@
 */
 
 #include "hw_ihwtexture.h"
+#include "nr_texevict.h"
 #include "basics.h"
 #include "tarray.h"
 
@@ -35,6 +36,11 @@
 // Code taken from wxWidgets
 //
 //===========================================================================
+
+IHardwareTexture::~IHardwareTexture()
+{
+	TexEvict::OnHardwareTextureDestroy(this);
+}
 
 struct BoxPrecalc
 {
