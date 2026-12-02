@@ -19,6 +19,7 @@
 #include "vectors.h"
 #include "matrix.h"
 #include "hw_material.h"
+#include "nr_texevict.h"
 #include "texmanip.h"
 #include "version.h"
 #include "i_interface.h"
@@ -650,6 +651,7 @@ public:
 	void SetMaterial(FGameTexture* tex, EUpscaleFlags upscalemask, int scaleflags, int clampmode, int translation, int overrideshader)
 	{
 		tex->setSeen();
+		TexEvict::Touch(tex);
 		if (!sysCallbacks.PreBindTexture || !sysCallbacks.PreBindTexture(this, tex, upscalemask, scaleflags, clampmode, translation, overrideshader))
 		{
 			if (shouldUpscale(tex, upscalemask)) scaleflags |= CTF_Upscale;

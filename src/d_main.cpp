@@ -24,6 +24,7 @@
 // HEADER FILES ------------------------------------------------------------
 
 #include "nr_bus.h"
+#include "nr_texevict.h"
 #include "c_cvars.h"
 #include "i_net.h"
 #include "i_soundinternal.h"
@@ -1438,6 +1439,7 @@ void D_Display ()
 	screen->FrameTime = I_msTimeFS();
 	TexAnim.UpdateAnimations(screen->FrameTime);
 	R_UpdateSky(I_GetTimeFrac());
+	TexEvict::FrameStart();
 	screen->BeginFrame();
 	twod->ClearClipRect();
 	if ((gamestate == GS_LEVEL || gamestate == GS_TITLELEVEL) && gametic != 0)
@@ -1507,6 +1509,7 @@ void D_Display ()
 				M_Drawer ();
 				if (LoadingCardVisible) break;
 				End2DAndUpdate ();
+				TexEvict::FrameEnd();
 				return;
 
 			case GS_DEMOSCREEN:
@@ -1631,6 +1634,7 @@ void D_Display ()
 	{
 		screen->CompileNextShader();
 	}
+	TexEvict::FrameEnd();
 	cycles.Unclock();
 	FrameCycles = cycles;
 }

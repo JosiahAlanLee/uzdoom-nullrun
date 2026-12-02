@@ -356,6 +356,12 @@ void OpenGLFrameBuffer::PrecacheMaterial(FMaterial *mat, int translation)
 	gl_RenderState.ClearLastMaterial();
 }
 
+void OpenGLFrameBuffer::InvalidateCachedBindings()
+{
+	FHardwareTexture::UnbindAll();
+	gl_RenderState.ClearLastMaterial();
+}
+
 IVertexBuffer *OpenGLFrameBuffer::CreateVertexBuffer()
 {
 	return new GLVertexBuffer;

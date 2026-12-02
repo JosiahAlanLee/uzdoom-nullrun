@@ -31,6 +31,7 @@
 #include "gles_samplers.h"
 #include "gles_renderstate.h"
 #include "gles_hwtexture.h"
+#include "nr_texevict.h"
 
 namespace OpenGLESRenderer
 {
@@ -326,6 +327,10 @@ bool FHardwareTexture::BindOrCreate(FTexture *tex, int texunit, int clampmode, i
 		{
 			// could not create texture
 			return false;
+		}
+		if (!tex->isHardwareCanvas())
+		{
+			TexEvict::ChargeUpload(tex, w, h, (flags & CTF_Indexed) != 0);
 		}
 	}
 	if (forcenofilter && clampmode <= CLAMP_XY) clampmode += CLAMP_NOFILTER - CLAMP_NONE;
