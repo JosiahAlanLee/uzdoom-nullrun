@@ -2,6 +2,7 @@
 #pragma once
 class SoundStream;
 namespace NRHeavy {
+ void Init();
  bool Requested();
  void Update();
  void Shutdown();
