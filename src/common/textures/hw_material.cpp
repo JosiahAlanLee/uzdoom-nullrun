@@ -23,6 +23,7 @@
 #include "texturemanager.h"
 #include "c_cvars.h"
 #include "v_video.h"
+#include "nr_texevict.h"
 
 
 CVAR(Bool, gl_customshader, true, 0);
@@ -146,6 +147,7 @@ FMaterial::FMaterial(FGameTexture * tx, int scaleflags)
 
 	mTextureLayers.ShrinkToFit();
 	tx->Material[scaleflags] = this;
+	TexEvict::OnMaterialCreate(this);
 }
 
 //===========================================================================
@@ -156,6 +158,7 @@ FMaterial::FMaterial(FGameTexture * tx, int scaleflags)
 
 FMaterial::~FMaterial()
 {
+	TexEvict::OnMaterialDelete(this);
 }
 
 

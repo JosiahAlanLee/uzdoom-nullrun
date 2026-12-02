@@ -1340,6 +1340,9 @@ class Actor : Thinker native
 	deprecated("2.3", "Use 'b<FlagName> = [true/false]' instead") native void A_ChangeFlag(string flagname, bool value);
 	native void A_ChangeCountFlags(int kill = FLAG_NO_CHANGE, int item = FLAG_NO_CHANGE, int secret = FLAG_NO_CHANGE);
 	action native void A_ChangeModel(name modeldef, int modelindex = 0, string modelpath = "", name model = "", int skinindex = 0, string skinpath = "", name skin = "", int flags = 0, int generatorindex = -1, int animationindex = 0, string animationpath = "", name animation = "");
+	action native void A_SetMaterialParam(int index, double value);
+	action native void A_SetMaterialParams(double p0, double p1 = 0.0, double p2 = 0.0, double p3 = 0.0);
+	native clearscope double GetMaterialParam(int index) const;
 
 	void A_SetFriendly (bool set)
 	{

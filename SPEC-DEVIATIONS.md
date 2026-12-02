@@ -66,3 +66,16 @@ No v1 source was copied.
     They do not sample wall time independently during one frame. This both removes
     repeated render-loop fmod/floor/time work and permits bit-exact CPU/GPU
     comparison at the same simulation tic. 2D viewpoint values remain zero.
+
+## Lane C4 — Budgeted hardware texture eviction (`nr_tex_budget_mb`)
+
+15. **Upstream per-level precache philosophy vs single-map budgeted LRU:** upstream
+    GZDoom/UZDoom only reaps unused GPU textures at level transitions via
+    `hw_PrecacheTexture` / `CleanUnused`. Null Run runs as a single continuous map
+    with no level transitions, so GPU texture residency otherwise grows monotonically.
+    Lane C4 adds opt-in budgeted LRU texture eviction (`nr_tex_budget_mb`, default `0`
+    = disabled; every hook is an inline boolean/null check while off) with age gating
+    (`nr_tex_evict_secs`, default `30`), 80% hysteresis, Tier-1 unshared-layer unit
+    eviction, and 2-ring proximity prefetch (`nr_tex_upload_mb`, default `32`). Enabling
+    `nr_tex_budget_mb > 0` automatically forces `gl_precache = false` so level precache
+    does not fight the budget. Visible on-demand uploads are never deferred in v1.

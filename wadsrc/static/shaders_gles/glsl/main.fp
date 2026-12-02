@@ -174,9 +174,58 @@ const int Tex_Blend_Hardlight = 4;
 //
 //===========================================================================
 
+vec4 sampleFlipbook(sampler2D s, vec2 st)
+{
+	if (uFlipbook.x <= 0.0 || uFlipbook.y <= 0.0)
+		return texture2D(s, st);
+	vec2 grid = uFlipbook.xy;
+	float totalFrames = max(grid.x * grid.y, 1.0);
+	float phase = mod(max(timer, 0.0) * max(uFlipbook.z, 0.0), totalFrames);
+	float f0 = min(floor(phase), totalFrames - 1.0);
+
+	float flagsF = floor(uFlipbook.w + 0.5);
+	bool fbCrossfade = mod(flagsF, 2.0) >= 1.0;
+	bool fbTile = floor(flagsF * 0.5) >= 1.0;
+
+	vec2 localUV = fbTile ? fract(st) : clamp(st, 0.0, 1.0);
+#if __VERSION__ >= 300
+	vec2 ddx = dFdx(st) / grid;
+	vec2 ddy = dFdy(st) / grid;
+	vec2 cellTexels = max(vec2(textureSize(s, 0)) / grid, vec2(1.0));
+	vec2 halfTexel = 0.5 / cellTexels;
+	localUV = clamp(localUV, halfTexel, 1.0 - halfTexel);
+#endif
+
+	vec2 cell0 = vec2(mod(f0, grid.x), floor(f0 / grid.x));
+	vec2 uv0 = (localUV + cell0) / grid;
+#if __VERSION__ >= 300
+	vec4 c0 = textureGrad(s, uv0, ddx, ddy);
+#else
+	vec4 c0 = texture2D(s, uv0);
+#endif
+
+	if (fbCrossfade && totalFrames > 1.0)
+	{
+		float f1 = mod(f0 + 1.0, totalFrames);
+		vec2 cell1 = vec2(mod(f1, grid.x), floor(f1 / grid.x));
+		vec2 uv1 = (localUV + cell1) / grid;
+#if __VERSION__ >= 300
+		vec4 c1 = textureGrad(s, uv1, ddx, ddy);
+#else
+		vec4 c1 = texture2D(s, uv1);
+#endif
+		return mix(c0, c1, fract(phase));
+	}
+	return c0;
+}
+
 vec4 getTexel(vec2 st)
 {
-	vec4 texel = texture2D(tex, st);
+	vec4 texel;
+	if (uFlipbook.x > 0.0)
+		texel = sampleFlipbook(tex, st);
+	else
+		texel = texture2D(tex, st);
 
 #if (DEF_TEXTURE_MODE == 1)
 

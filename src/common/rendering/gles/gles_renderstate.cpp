@@ -237,6 +237,14 @@ bool FGLRenderState::ApplyShader()
 	activeShader->cur->muDynLightColor.Set(&mStreamData.uDynLightColor.X);
 	activeShader->cur->muInterpolationFactor.Set(mStreamData.uInterpolationFactor);
 	activeShader->cur->muTimer.Set((double)(screen->FrameTime - firstFrame) * (double)mShaderTimer / 1000.);
+	mStreamData.uFlipbook = { 0.0f, 0.0f, 0.0f, 0.0f };
+	if (mTextureEnabled && mMaterial.mMaterial && mMaterial.mMaterial->Source())
+	{
+		const float *fb = mMaterial.mMaterial->Source()->GetFlipbook();
+		mStreamData.uFlipbook = { fb[0], fb[1], fb[2], fb[3] };
+	}
+	activeShader->cur->muFlipbook.Set(&mStreamData.uFlipbook.X);
+	activeShader->cur->muMaterialParams.Set(&mStreamData.uMaterialParams.X);
 	activeShader->cur->muAlphaThreshold.Set(mAlphaThreshold);
 	activeShader->cur->muBoneIndexBase.Set(-1);
 	activeShader->cur->muClipSplit.Set(mClipSplit);

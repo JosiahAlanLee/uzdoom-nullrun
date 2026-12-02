@@ -39,6 +39,9 @@ static uint64_t FirstFrameStartTime;
 static uint64_t CurrentFrameStartTime;
 static uint64_t FreezeTime;
 static double lastinputtime;
+static bool DeterministicTicMode = false;
+static int DeterministicTicValue = 0;
+static double DeterministicTicRate = 35.0;
 int GameTicRate = 35;	// make sure it is not 0, even if the client doesn't set it.
 
 double TimeScale = 1.0;
@@ -154,6 +157,8 @@ double I_msTimeF(void)
 
 uint64_t I_msTimeFS() // from "start"
 {
+	if (DeterministicTicMode)
+		return NSToMS(TicToNS(DeterministicTicValue, DeterministicTicRate)) + 1;
 	return (FirstFrameStartTime == 0) ? 0 : NSToMS(I_nsTime() - FirstFrameStartTime);
 }
 
@@ -169,6 +174,8 @@ int I_GetTime(double const ticrate)
 
 double I_GetTimeFrac(double const ticrate)
 {
+	if (DeterministicTicMode)
+		return 1.0;
 	int currentTic = NSToTic(CurrentFrameStartTime - FirstFrameStartTime, ticrate);
 	uint64_t ticStartTime = FirstFrameStartTime + TicToNS(currentTic, ticrate);
 	uint64_t ticNextTime = FirstFrameStartTime + TicToNS(currentTic + 1, ticrate);
@@ -224,6 +231,11 @@ void ClearPrevTime()
 
 void SetDeltaTime()
 {
+	if (DeterministicTicMode)
+	{
+		DeltaTime = 1.0 / DeterministicTicRate;
+		return;
+	}
 	const uint64_t time = I_nsTime();
 	if (!PrevTime)
 		PrevTime = time;
@@ -236,6 +248,8 @@ void SetDeltaTime()
 
 double GetDeltaTime(bool current)
 {
+	if (DeterministicTicMode)
+		return 1.0 / DeterministicTicRate;
 	const uint64_t time = I_nsTime();
 	if (!PrevTime)
 		return 0.0;
@@ -259,4 +273,21 @@ DEFINE_ACTION_FUNCTION_NATIVE(DObject, GetPhysicsTimeStep, GetPhysicsTimeStep)
 {
 	PARAM_PROLOGUE;
 	ACTION_RETURN_FLOAT(GetPhysicsTimeStep());
+}
+
+void I_ClampFrameTic(int targetTic, double const ticrate)
+{
+	if (targetTic < 0) return;
+	const uint64_t desiredOffset = TicToNS(targetTic, ticrate) + 1;
+	if (CurrentFrameStartTime > FirstFrameStartTime + desiredOffset)
+	{
+		FirstFrameStartTime = CurrentFrameStartTime - desiredOffset;
+	}
+}
+
+void I_SetDeterministicTicTime(bool enabled, int tic, double const ticrate)
+{
+	DeterministicTicMode = enabled;
+	DeterministicTicValue = tic;
+	DeterministicTicRate = ticrate > 0.0 ? ticrate : 35.0;
 }

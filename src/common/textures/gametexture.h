@@ -136,6 +136,8 @@ class FGameTexture
 	float shaderspeed = 1.f;
 	int shaderindex = 0;
 	float nrPlate[5] = { 0.f, 0.f, 0.f, 0.f, 0.f };
+	// Native flipbook parameters: { cols, rows, fps, flags } (flags bit 0 = crossfade, bit 1 = tile)
+	float Flipbook[4] = { 0.f, 0.f, 0.f, 0.f };
 
 	int flags = 0;
 	uint8_t warped = 0;
@@ -242,6 +244,21 @@ public:
 	void SetShaderIndex(int index) { shaderindex = index; }
 	const float *GetNrPlate() const { return nrPlate; }
 	void SetNrPlate(const float p[5]) { for (int i = 0; i < 5; ++i) nrPlate[i] = p[i]; }
+	const float *GetFlipbook() const { return Flipbook; }
+	void SetFlipbook(float cols, float rows, float fps, int fbFlags)
+	{
+		Flipbook[0] = cols;
+		Flipbook[1] = rows;
+		Flipbook[2] = fps;
+		Flipbook[3] = float(fbFlags);
+	}
+	void SetFlipbookTile(bool tile)
+	{
+		int f = int(Flipbook[3] + 0.5f);
+		if (tile) f |= 2;
+		else f &= ~2;
+		Flipbook[3] = float(f);
+	}
 	void SetShaderLayers(MaterialLayers& lay)
 	{
 		// Only update layers that have something defind.

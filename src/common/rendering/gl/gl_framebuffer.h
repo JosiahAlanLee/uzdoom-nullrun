@@ -69,6 +69,7 @@ public:
 	IHardwareTexture *CreateHardwareTexture(int numchannels) override;
 	void StartPrecaching() override;
 	void PrecacheMaterial(FMaterial *mat, int translation) override;
+	void InvalidateCachedBindings() override;
 	void BeginFrame() override;
 	void SetViewportRects(IntRect *bounds) override;
 	void BlurScene(float amount) override;

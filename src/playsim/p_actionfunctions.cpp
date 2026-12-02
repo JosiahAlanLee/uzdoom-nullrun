@@ -6936,6 +6936,42 @@ DEFINE_ACTION_FUNCTION_NATIVE(AActor, A_ChangeModel, ChangeModelNative)
 	return 0;
 }
 
+DEFINE_ACTION_FUNCTION(AActor, A_SetMaterialParam)
+{
+	PARAM_ACTION_PROLOGUE(AActor);
+	PARAM_INT(index);
+	PARAM_FLOAT(value);
+
+	AActor *target = (ACTION_CALL_FROM_PSPRITE() && stateowner != nullptr) ? stateowner : self;
+	if (index >= 0 && index < 4)
+	{
+		target->MaterialParams[index] = float(value);
+	}
+	return 0;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, A_SetMaterialParams)
+{
+	PARAM_ACTION_PROLOGUE(AActor);
+	PARAM_FLOAT(p0);
+	PARAM_FLOAT(p1);
+	PARAM_FLOAT(p2);
+	PARAM_FLOAT(p3);
+
+	AActor *target = (ACTION_CALL_FROM_PSPRITE() && stateowner != nullptr) ? stateowner : self;
+	target->MaterialParams = FVector4(float(p0), float(p1), float(p2), float(p3));
+	return 0;
+}
+
+DEFINE_ACTION_FUNCTION(AActor, GetMaterialParam)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_INT(index);
+
+	double val = (index >= 0 && index < 4) ? double(self->MaterialParams[index]) : 0.0;
+	ACTION_RETURN_FLOAT(val);
+}
+
 DEFINE_ACTION_FUNCTION_NATIVE(AActor, SetAnimation, SetAnimationNative)
 {
 	PARAM_SELF_PROLOGUE(AActor);

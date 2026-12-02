@@ -2202,16 +2202,24 @@ void TryRunTics()
 		doWait = false;
 	if (!netgame && !AppActive && vid_lowerinbackground)
 		doWait = true;
+	const bool captureLockstep = !netgame && NR_CapturePending();
+	if (captureLockstep)
+		doWait = true;
 
 	// Get the full number of tics the client can run.
 	if (doWait)
 		EnterTic = I_WaitForTic(LastEnterTic);
 	else
 		EnterTic = I_GetTime();
+	if (captureLockstep && EnterTic > LastEnterTic + 1)
+	{
+		EnterTic = LastEnterTic + 1;
+		I_ClampFrameTic(EnterTic);
+	}
 
 	const int startCommand = ClientTic;
 	int totalTics = EnterTic - LastEnterTic;
-	if (totalTics > 1 && singletics)
+	if (totalTics > 1 && (singletics || captureLockstep))
 		totalTics = 1;
 
 	// Listen for other clients and send out data as needed. This is also
@@ -2257,12 +2265,14 @@ void TryRunTics()
 	// If the amount of tics to run is falling behind the amount of available tics,
 	// speed the playsim up a bit to help catch up.
 	int runTics = min<int>(totalTics, availableTics);
-	if (!singletics && totalTics > 0)
+	if (!singletics && !captureLockstep && totalTics > 0)
 	{
 		CalculateNetStabilityBuffer(availableTics - totalTics);
 		if (totalTics < availableTics - StabilityBuffer)
 			++runTics;
 	}
+	if (captureLockstep && runTics > 1)
+		runTics = 1;
 
 	const int worldTimer = primaryLevel->LocalWorldTimer;
 	// If there are no tics to run, check for possible stall conditions and new

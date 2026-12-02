@@ -23,6 +23,7 @@
 **
 */
 
+#include <cmath>
 #include "sc_man.h"
 
 #include "a_dynlight.h"
@@ -1287,6 +1288,13 @@ class GLDefsParser
 		TArray<FString> texNameList;
 		TArray<int> texNameIndex;
 		float speed = 1.f;
+		bool speed_specified = false;
+		bool has_flipbook = false;
+		float flipbookCols = 0.f;
+		float flipbookRows = 0.f;
+		float flipbookFps = 0.f;
+		bool flipbookCrossfade = false;
+		bool has_flipbook_tile = false;
 
 		MaterialLayers mlay = { -1000, -1000 };
 
@@ -1370,6 +1378,33 @@ class GLDefsParser
 			{
 				sc.MustGetFloat();
 				speed = float(sc.Float);
+				speed_specified = true;
+			}
+			else if (sc.Compare("flipbook"))
+			{
+				sc.MustGetNumber();
+				int cols = sc.Number;
+				sc.MustGetNumber();
+				int rows = sc.Number;
+				sc.MustGetFloat();
+				double fps = sc.Float;
+				if (cols < 1 || rows < 1)
+				{
+					sc.ScriptError("Flipbook cols and rows must be >= 1 in %s\n", currentName.GetChars());
+				}
+				if (!std::isfinite(fps) || fps < 0.0)
+				{
+					sc.ScriptError("Flipbook fps must be finite and >= 0 in %s\n", currentName.GetChars());
+				}
+				flipbookCols = float(cols);
+				flipbookRows = float(rows);
+				flipbookFps = float(fps);
+				flipbookCrossfade = sc.CheckString("crossfade");
+				has_flipbook = true;
+			}
+			else if (sc.Compare("flipbook_tile"))
+			{
+				has_flipbook_tile = true;
 			}
 			else if (sc.Compare("disablealphatest"))
 			{
@@ -1518,6 +1553,19 @@ class GLDefsParser
 
 		if (disable_fullbright_specified)
 			tex->SetDisableFullbright(disable_fullbright);
+
+		if (speed_specified)
+			tex->SetShaderSpeed(speed);
+
+		if (has_flipbook)
+		{
+			int fbFlags = (flipbookCrossfade ? 1 : 0) | (has_flipbook_tile ? 2 : 0);
+			tex->SetFlipbook(flipbookCols, flipbookRows, flipbookFps, fbFlags);
+		}
+		else if (has_flipbook_tile)
+		{
+			tex->SetFlipbookTile(true);
+		}
 
 		if (usershader.shader.IsNotEmpty())
 		{
@@ -1883,6 +1931,13 @@ class GLDefsParser
 			auto tex = TexMan.GetGameTexture(no);
 			if (tex) tex->AddAutoMaterials();
 			MaterialLayers mlay = { -1000, -1000 };
+			bool has_flipbook = false;
+			float flipbookCols = 0.f;
+			float flipbookRows = 0.f;
+			float flipbookFps = 0.f;
+			bool flipbookCrossfade = false;
+			bool has_flipbook_tile = false;
+			bool speed_specified = false;
 
 			sc.MustGetToken('{');
 			while (!sc.CheckToken('}'))
@@ -1928,6 +1983,29 @@ class GLDefsParser
 				{
 					sc.MustGetFloat();
 					speed = float(sc.Float);
+					speed_specified = true;
+				}
+				else if (sc.Compare("flipbook"))
+				{
+					sc.MustGetNumber();
+					int cols = sc.Number;
+					sc.MustGetNumber();
+					int rows = sc.Number;
+					sc.MustGetFloat();
+					double fps = sc.Float;
+					if (cols < 1 || rows < 1)
+						sc.ScriptError("Flipbook cols and rows must be >= 1 in texture '%s'\n", tex ? tex->GetName().GetChars() : "(null)");
+					if (!std::isfinite(fps) || fps < 0.0)
+						sc.ScriptError("Flipbook fps must be finite and >= 0 in texture '%s'\n", tex ? tex->GetName().GetChars() : "(null)");
+					flipbookCols = float(cols);
+					flipbookRows = float(rows);
+					flipbookFps = float(fps);
+					flipbookCrossfade = sc.CheckString("crossfade");
+					has_flipbook = true;
+				}
+				else if (sc.Compare("flipbook_tile"))
+				{
+					has_flipbook_tile = true;
 				}
 				else if (sc.Compare("texture"))
 				{
@@ -1986,6 +2064,17 @@ class GLDefsParser
 			}
 
 			tex->SetNoMipmap(no_mipmap);
+			if (speed_specified)
+				tex->SetShaderSpeed(speed);
+			if (has_flipbook)
+			{
+				int fbFlags = (flipbookCrossfade ? 1 : 0) | (has_flipbook_tile ? 2 : 0);
+				tex->SetFlipbook(flipbookCols, flipbookRows, flipbookFps, fbFlags);
+			}
+			else if (has_flipbook_tile)
+			{
+				tex->SetFlipbookTile(true);
+			}
 
 			int firstUserTexture;
 			switch (desc.shaderType)

@@ -64,6 +64,7 @@ public:
 	void SetTextureFilterMode() override;
 	IHardwareTexture *CreateHardwareTexture(int numchannels) override;
 	void PrecacheMaterial(FMaterial *mat, int translation) override;
+	void InvalidateCachedBindings() override;
 	void BeginFrame() override;
 	void SetViewportRects(IntRect *bounds) override;
 	IVertexBuffer *CreateVertexBuffer() override;

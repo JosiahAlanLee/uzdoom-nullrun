@@ -27,6 +27,7 @@
 #include <sys/wait.h>
 #include <sys/param.h>
 #include <string.h>
+#include <strings.h>
 #include <errno.h>
 #include <signal.h>
 #include <limits.h>
@@ -386,6 +387,12 @@ static void crash_handler(const char *logfile)
 	{
 		gdb_info(crash_info.pid);
 		kill(crash_info.pid, SIGKILL);
+	}
+
+	{
+		const char *vd = getenv("SDL_VIDEODRIVER");
+		if(vd && strcasecmp(vd, "offscreen") == 0)
+			exit(1);
 	}
 
 	if(logfile)

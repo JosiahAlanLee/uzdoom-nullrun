@@ -356,6 +356,12 @@ void OpenGLFrameBuffer::PrecacheMaterial(FMaterial *mat, int translation)
 	gl_RenderState.ClearLastMaterial();
 }
 
+void OpenGLFrameBuffer::InvalidateCachedBindings()
+{
+	FHardwareTexture::UnbindAll();
+	gl_RenderState.ClearLastMaterial();
+}
+
 IVertexBuffer *OpenGLFrameBuffer::CreateVertexBuffer()
 {
 	return new GLVertexBuffer;
@@ -556,6 +562,8 @@ void OpenGLFrameBuffer::BeginFrame()
 TArray<uint8_t> OpenGLFrameBuffer::GetScreenshotBuffer(int &pitch, ESSType &color_type, float &gamma)
 {
 	const auto &viewport = mOutputLetterbox;
+	if (GLRenderer != nullptr)
+		GLRenderer->PresentForScreenshot();
 
 	// Grab what is in the back buffer.
 	// We cannot rely on SCREENWIDTH/HEIGHT here because the output may have been scaled.

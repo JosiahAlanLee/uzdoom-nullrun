@@ -178,6 +178,19 @@ void FGLRenderer::CopyToBackbuffer(const IntRect *bounds, bool applyGamma)
 	FGLDebug::PopGroup();
 }
 
+void FGLRenderer::PresentForScreenshot()
+{
+	if (!mBuffers) return;
+	auto vrmode = VRMode::GetVRMode(true);
+	if (vrmode->mEyeCount != 1) return;
+	FGLPostProcessState savedState;
+	savedState.SaveTextureBindings(2);
+	mBuffers->BindOutputFB();
+	mBuffers->BindCurrentTexture(0);
+	DrawPresentTexture(screen->mOutputLetterbox, true);
+	glFinish();
+}
+
 void FGLRenderer::DrawPresentTexture(const IntRect &box, bool applyGamma)
 {
 	glViewport(box.left, box.top, box.width, box.height);

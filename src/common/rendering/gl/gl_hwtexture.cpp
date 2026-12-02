@@ -35,6 +35,7 @@
 #include "gl_renderstate.h"
 #include "gl_samplers.h"
 #include "gl_hwtexture.h"
+#include "nr_texevict.h"
 
 namespace OpenGLRenderer
 {
@@ -336,6 +337,10 @@ bool FHardwareTexture::BindOrCreate(FTexture *tex, int texunit, int clampmode, i
 		{
 			// could not create texture
 			return false;
+		}
+		if (!tex->isHardwareCanvas())
+		{
+			TexEvict::ChargeUpload(tex, w, h, (flags & CTF_Indexed) != 0);
 		}
 	}
 	if (forcenofilter && clampmode <= CLAMP_XY) clampmode += CLAMP_NOFILTER - CLAMP_NONE;

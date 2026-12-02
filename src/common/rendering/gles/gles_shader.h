@@ -347,6 +347,8 @@ public: class ShaderVariantData
 		FBufferedUniform1f muAlphaThreshold;
 		FBufferedUniform2f muSpecularMaterial;
 		FBufferedUniform1f muTimer;
+		FBufferedUniform4f muFlipbook;
+		FBufferedUniform4f muMaterialParams;
 #ifdef NPOT_EMULATION
 		FBufferedUniform2f muNpotEmulation;
 #endif
