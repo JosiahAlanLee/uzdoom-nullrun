@@ -671,6 +671,12 @@ struct LevelLocals native
 	native clearscope VisualThinker SpawnClientSideVisualThinker(Class<VisualThinker> type);
 
 	clearscope native static bool WorldPaused(bool checkLag = false);
+
+	native void NRPrefetchBegin();
+	native int NRPrefetchSector(int secIndex);
+	native int NRPrefetchModel(Actor mo);
+	native int NRPrefetchCommit(int playerRoom = -1, int roomCount = 0, int logDebug = 0);
+	native void NRPrefetchClear();
 }
 
 // a few values of this need to be readable by the play code.

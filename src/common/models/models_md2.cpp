@@ -334,6 +334,17 @@ void FDMDModel::AddSkins(uint8_t *hitlist, const FTextureID*)
 	}
 }
 
+void FDMDModel::CollectSkins(TArray<FTextureID>& out, const FTextureID*)
+{
+	for (int i = 0; i < info.numSkins; i++)
+	{
+		if (skins[i].isValid())
+		{
+			out.Push(skins[i]);
+		}
+	}
+}
+
 //===========================================================================
 //
 // FDMDModel::FindFrame

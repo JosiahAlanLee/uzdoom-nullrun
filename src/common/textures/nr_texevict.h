@@ -9,13 +9,17 @@ class FTexture;
 class FMaterial;
 class FTextureID;
 class IHardwareTexture;
+class AActor;
+struct FLevelLocals;
 
 namespace TexEvict
 {
-	extern bool g_enabled; // cached: nr_tex_budget_mb > 0 (main-thread only)
-	extern bool g_debug;   // cached: nr_tex_debug > 0 (main-thread only)
+	extern bool g_enabled;         // cached: nr_tex_budget_mb > 0 (main-thread only)
+	extern bool g_debug;           // cached: nr_tex_debug > 0 (main-thread only)
+	extern bool g_prefetchEnabled; // cached: nr_prefetch > 0 (main-thread only)
 
 	inline bool Enabled() { return g_enabled; }
+	inline bool PrefetchEnabled() { return g_prefetchEnabled; }
 
 	// Exact GPU image byte size for uncompressed formats by physical dimensions, BPP, and mipmap chain.
 	inline uint64_t EstimateAllocatedBytes(int w, int h, int bpp, bool mipmapped)
@@ -118,19 +122,21 @@ namespace TexEvict
 
 	inline void FrameStart()
 	{
-		if (!g_enabled && !g_debug) return;
+		if (!g_enabled && !g_debug && !g_prefetchEnabled) return;
 		FrameStartImpl();
 	}
 
 	inline void FrameEnd()
 	{
-		if (!g_enabled && !g_debug) return;
+		if (!g_enabled && !g_debug && !g_prefetchEnabled) return;
 		FrameEndImpl();
 	}
 
 	bool IsResident(FTextureID id);
+	bool HasHardwareTexture(FTextureID id);
 	bool IsPinned(FTextureID id);
 	void Pin(FTextureID id, bool pinned = true);
+	uint32_t RescanGeneration();
 	uint64_t TotalResidentBytes();
 	uint64_t BudgetBytes();
 	uint64_t UploadBudgetBytes();
@@ -143,6 +149,11 @@ namespace TexEvict
 	void EndPrefetchUpload();
 	uint64_t PrefetchBytesThisFrame();
 
-	// Game-side proximity prefetch hook (implemented in src/rendering/hwrenderer/nr_prefetch.cpp)
+	// Game-side proximity / door-graph prefetch hooks (implemented in src/rendering/hwrenderer/nr_prefetch.cpp)
 	void RunProximityPrefetch();
+	void DoorPrefetchBegin();
+	int DoorPrefetchSector(FLevelLocals* level, int secIndex);
+	int DoorPrefetchActor(AActor* actor);
+	int DoorPrefetchCommit(FLevelLocals* level, int playerRoom, int roomCount, bool logDebug);
+	void DoorPrefetchClear();
 }

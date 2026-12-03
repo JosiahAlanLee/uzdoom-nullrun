@@ -133,6 +133,7 @@ public:
 	virtual void RenderFrame(FModelRenderer *renderer, FGameTexture * skin, int frame, int frame2, double inter, FTranslationID translation, const FTextureID* surfaceskinids, int boneStartPosition) override;
 	virtual void LoadGeometry();
 	virtual void AddSkins(uint8_t *hitlist, const FTextureID* surfaceskinids) override;
+	void CollectSkins(TArray<FTextureID>& out, const FTextureID* surfaceskinids) override;
 
 	void UnloadGeometry();
 	void BuildVertexBuffer(FModelRenderer *renderer);

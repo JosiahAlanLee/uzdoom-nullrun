@@ -989,6 +989,18 @@ void IQMModel::AddSkins(uint8_t* hitlist, const FTextureID* surfaceskinids)
 	}
 }
 
+void IQMModel::CollectSkins(TArray<FTextureID>& out, const FTextureID* surfaceskinids)
+{
+	EnsureLoaded();
+	for (unsigned i = 0; i < Meshes.Size(); i++)
+	{
+		if (surfaceskinids && i < MD3_MAX_SURFACES && surfaceskinids[i].isValid())
+			out.Push(surfaceskinids[i]);
+		else if (Meshes[i].Skin.isValid())
+			out.Push(Meshes[i].Skin);
+	}
+}
+
 const TArray<TRS>* IQMModel::AttachAnimationData()
 {
 	EnsureLoaded();

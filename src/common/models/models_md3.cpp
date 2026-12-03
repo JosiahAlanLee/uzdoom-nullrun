@@ -319,6 +319,26 @@ void FMD3Model::AddSkins(uint8_t *hitlist, const FTextureID* surfaceskinids)
 	}
 }
 
+void FMD3Model::CollectSkins(TArray<FTextureID>& out, const FTextureID* surfaceskinids)
+{
+	for (unsigned i = 0; i < Surfaces.Size(); i++)
+	{
+		if (surfaceskinids && i < MD3_MAX_SURFACES && surfaceskinids[i].isValid())
+		{
+			out.Push(surfaceskinids[i]);
+			continue;
+		}
+		MD3Surface* surf = &Surfaces[i];
+		for (unsigned j = 0; j < surf->numSkins; j++)
+		{
+			if (surf->Skins[j].isValid())
+			{
+				out.Push(surf->Skins[j]);
+			}
+		}
+	}
+}
+
 //===========================================================================
 //
 //

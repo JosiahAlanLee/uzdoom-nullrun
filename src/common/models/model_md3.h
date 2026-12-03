@@ -88,4 +88,5 @@ public:
 	void LoadGeometry();
 	void BuildVertexBuffer(FModelRenderer *renderer);
 	virtual void AddSkins(uint8_t *hitlist, const FTextureID* surfaceskinids) override;
+	void CollectSkins(TArray<FTextureID>& out, const FTextureID* surfaceskinids) override;
 };

@@ -318,6 +318,16 @@ void FUE1Model::AddSkins( uint8_t *hitlist, const FTextureID* surfaceskinids)
 	}
 }
 
+void FUE1Model::CollectSkins(TArray<FTextureID>& out, const FTextureID* surfaceskinids)
+{
+	for (int i = 0; i < numGroups; i++)
+	{
+		int ssIndex = groups[i].texNum;
+		if (surfaceskinids && ssIndex >= 0 && ssIndex < MD3_MAX_SURFACES && surfaceskinids[ssIndex].isValid())
+			out.Push(surfaceskinids[ssIndex]);
+	}
+}
+
 FUE1Model::~FUE1Model()
 {
 	groups.Reset();

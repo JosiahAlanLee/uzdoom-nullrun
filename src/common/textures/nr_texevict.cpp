@@ -339,6 +339,7 @@ namespace TexEvict
 {
 	bool g_enabled = false;
 	bool g_debug = false;
+	bool g_prefetchEnabled = false;
 
 	namespace
 	{
@@ -354,6 +355,7 @@ namespace TexEvict
 		bool s_inEvictor = false;
 
 		int s_lastTexCount = 0;
+		uint32_t s_rescanGen = 0;
 		uint64_t s_initTimeMs = 1;
 		uint64_t s_frameStartMs = 1;
 		double s_frameStartF = 0.0;
@@ -548,6 +550,7 @@ namespace TexEvict
 			}
 
 			s_needsRescan = false;
+			++s_rescanGen;
 		}
 
 		bool EnsureInitialized(uint64_t nowMs)
@@ -935,6 +938,10 @@ namespace TexEvict
 			}
 			RunProximityPrefetch();
 		}
+		else if (g_prefetchEnabled)
+		{
+			RunProximityPrefetch();
+		}
 
 		const double frameDurMs = I_msTimeF() - s_frameStartF;
 		if (frameDurMs > HITCH_THRESHOLD_MS)
@@ -987,6 +994,17 @@ namespace TexEvict
 		return s_budget.BytesFor(gtex->GetTexture()) > 0;
 	}
 
+	bool HasHardwareTexture(FTextureID id)
+	{
+		const int idx = id.GetIndex();
+		if (idx <= 0 || idx >= TexMan.NumTextures()) return false;
+		FGameTexture* gtex = TexMan.GameByIndex(idx);
+		if (!gtex || !gtex->GetTexture()) return false;
+		bool found = false;
+		gtex->GetTexture()->SystemTextures.Iterate([&found](IHardwareTexture*) { found = true; });
+		return found;
+	}
+
 	bool IsPinned(FTextureID id)
 	{
 		if (!g_enabled) return false;
@@ -1003,10 +1021,12 @@ namespace TexEvict
 		if (!g_enabled) return;
 		const int idx = id.GetIndex();
 		if (idx < 0) return;
-		EnsureTableSize();
+		EnsureInitialized(s_frameStartMs);
 		if (idx < static_cast<int>(s_pinned.size()))
 			s_pinned[idx] = pinned ? 1 : 0;
 	}
+
+	uint32_t RescanGeneration() { return s_rescanGen; }
 
 	uint64_t TotalResidentBytes() { return s_budget.Total(); }
 
@@ -1035,13 +1055,13 @@ namespace TexEvict
 
 	void EnqueuePrefetch(FTextureID id)
 	{
-		if (!g_enabled) return;
+		if (!g_enabled && !g_prefetchEnabled) return;
 		const int idx = id.GetIndex();
 		if (idx < STATIC_PROTECTED_END) return;
 		EnsureTableSize();
 		if (idx >= static_cast<int>(s_inPrefetchQueue.size())) return;
 		if (s_inPrefetchQueue[idx]) return;
-		if (IsResident(id)) return;
+		if (g_enabled ? IsResident(id) : HasHardwareTexture(id)) return;
 		s_inPrefetchQueue[idx] = 1;
 		s_prefetchQueue.push_back(idx);
 	}

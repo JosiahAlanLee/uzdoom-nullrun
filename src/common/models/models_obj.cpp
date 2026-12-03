@@ -687,6 +687,23 @@ void FOBJModel::AddSkins(uint8_t* hitlist, const FTextureID* surfaceskinids)
 	}
 }
 
+void FOBJModel::CollectSkins(TArray<FTextureID>& out, const FTextureID* surfaceskinids)
+{
+	for (size_t i = 0; i < surfaces.Size(); i++)
+	{
+		if (surfaceskinids && i < MD3_MAX_SURFACES && surfaceskinids[i].isValid())
+		{
+			out.Push(surfaceskinids[i]);
+			continue;
+		}
+		OBJSurface* surf = &surfaces[i];
+		if (surf->skin.isValid())
+		{
+			out.Push(surf->skin);
+		}
+	}
+}
+
 /**
  * Remove the data that was loaded
  */
