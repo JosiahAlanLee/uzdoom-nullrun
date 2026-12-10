@@ -223,7 +223,7 @@ void HWDrawInfo::GetDynSpriteLight(AActor *thing, particle_t *particle, float *o
 // For multithread processing each worker thread needs its own copy, though.
 static thread_local TArray<FDynamicLight*> addedLightsArray;
 
-void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVector3 *samplePos, float sampleRadius)
+void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVector3 *samplePos, float sampleRadius, const FWeaponOwnLightRigid *ownLightRigid)
 {
 	modellightdata.Clear();
 
@@ -260,6 +260,28 @@ void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVec
 					{
 						int group = subsector->sector->PortalGroup;
 						DVector3 pos = light->PosRelative(group);
+						const DVector3 *overridePos = nullptr;
+						const DAngle *overrideYaw = nullptr;
+						const DAngle *overridePitch = nullptr;
+						DAngle rigidPitch = nullAngle;
+						if (ownLightRigid && light->target == self)
+						{
+							const double s = ownLightRigid->Yaw.Sin();
+							const double c = ownLightRigid->Yaw.Cos();
+							pos = DVector3(
+								ownLightRigid->CameraPos.X + light->m_off.X * c + light->m_off.Y * s,
+								ownLightRigid->CameraPos.Y + light->m_off.X * s - light->m_off.Y * c,
+								ownLightRigid->CameraPos.Z + (light->Pos.Z - ownLightRigid->EyeZ));
+							overridePos = &pos;
+							if (light->IsSpot())
+							{
+								overrideYaw = &ownLightRigid->Yaw;
+								rigidPitch = light->explicitpitch
+									? light->Pitch + deltaangle(self->Angles.Pitch, ownLightRigid->Pitch)
+									: ownLightRigid->Pitch;
+								overridePitch = &rigidPitch;
+							}
+						}
 						float radius = (float)(light->GetRadius() + actorradius);
 						double dx = pos.X - x;
 						double dy = pos.Y - y;
@@ -269,7 +291,7 @@ void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVec
 						{
 							if (std::find(addedLights.begin(), addedLights.end(), light) == addedLights.end()) // Check if we already added this light from a different subsector
 							{
-								AddLightToList(modellightdata, group, light, true);
+								AddLightToList(modellightdata, group, light, true, overridePos, overrideYaw, overridePitch);
 								addedLights.Push(light);
 							}
 						}

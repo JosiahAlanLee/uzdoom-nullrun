@@ -47,6 +47,7 @@ EXTERN_CVAR(Bool, r_deathcamera)
 
 
 CVARD(Bool, gl_weapon_purelightlevel, true, CVAR_GLOBALCONFIG | CVAR_ARCHIVE, "Makes HUD weapons match sector lighting without the weapon brightness floors");
+CVARD(Bool, gl_weapon_ownlight_rigid, true, CVAR_GLOBALCONFIG | CVAR_ARCHIVE, "Evaluates the player's own attached dynamic lights rigid to the rendered camera on the held weapon");
 
 //==========================================================================
 //
@@ -859,7 +860,16 @@ void HWDrawInfo::PreparePlayerSprites3D(sector_t * viewsector, area_t in_area)
 				const auto yaw = vp.Angles.Yaw;
 				const auto pitch = vp.Angles.Pitch;
 				const DVector3 sample = vp.Pos + DVector3(14 * yaw.Cos() * pitch.Cos(), 14 * yaw.Sin() * pitch.Cos(), -14 * pitch.Sin() - 6);
-				hw_GetDynModelLight(playermo, lightdata, &sample, 24.f);
+				FWeaponOwnLightRigid ownRigid;
+				const FWeaponOwnLightRigid *ownRigidPtr = nullptr;
+				if (gl_weapon_ownlight_rigid && camera == playermo && player && player->mo == playermo
+					&& !(player->cheats & CF_CHASECAM) && !vp.showviewer
+					&& !(camera->ViewPos && (camera->ViewPos->Flags & VPSF_ABSOLUTEPOS)))
+				{
+					ownRigid = { vp.Pos, playermo->Z() + player->viewheight, vp.Angles.Yaw, vp.Angles.Pitch };
+					ownRigidPtr = &ownRigid;
+				}
+				hw_GetDynModelLight(playermo, lightdata, &sample, 24.f, ownRigidPtr);
 				hudsprite.lightindex = screen->mLights->UploadLights(lightdata);
 			}
 			else
