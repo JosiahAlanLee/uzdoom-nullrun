@@ -64,11 +64,11 @@ bool GetLight(FDynLightData& dld, int group, Plane & p, FDynamicLight * light, b
 // Add one dynamic light to the light data list
 //
 //==========================================================================
-void AddLightToList(FDynLightData &dld, int group, FDynamicLight * light, bool forceAttenuate)
+void AddLightToList(FDynLightData &dld, int group, FDynamicLight * light, bool forceAttenuate, const DVector3 *overridePos, const DAngle *overrideYaw, const DAngle *overridePitch)
 {
 	int i = 0;
 
-	DVector3 pos = light->PosRelative(group);
+	DVector3 pos = overridePos ? *overridePos : light->PosRelative(group);
 	float radius = light->GetRadius();
 
 	float cs;
@@ -124,8 +124,8 @@ void AddLightToList(FDynLightData &dld, int group, FDynamicLight * light, bool f
 		spotInnerAngle = (float)light->pSpotInnerAngle->Cos();
 		spotOuterAngle = (float)light->pSpotOuterAngle->Cos();
 
-		DAngle negPitch = -light->Pitch;
-		DAngle Angle = light->Yaw;
+		DAngle negPitch = -(overridePitch ? *overridePitch : light->Pitch);
+		DAngle Angle = overrideYaw ? *overrideYaw : light->Yaw;
 		double xzLen = negPitch.Cos();
 		spotDirX = float(-Angle.Cos() * xzLen);
 		spotDirY = float(-negPitch.Sin());
