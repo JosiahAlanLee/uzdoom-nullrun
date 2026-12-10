@@ -104,12 +104,10 @@ CUSTOM_CVAR(Int, gl_light_shadowmap_silhouettes_lights, 4, CVAR_ARCHIVE | CVAR_G
 // Per-face resolution of the 2D silhouette shadow atlas (256, 512, or 1024).
 CUSTOM_CVAR(Int, gl_light_shadowmap_silhouettes_size, 512, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 {
-	if (self >= 1024)
-		self = 1024;
-	else if (self >= 512)
-		self = 512;
-	else
-		self = 256;
+	// Assign only when the value changes: every assignment re-runs this callback.
+	int want = self >= 1024 ? 1024 : (self >= 512 ? 512 : 256);
+	if (self != want)
+		self = want;
 }
 
 ADD_STAT(shadowmap)
