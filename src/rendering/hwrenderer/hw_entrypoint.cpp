@@ -209,13 +209,13 @@ static DVector3 InterpolatedLightPos(const FDynamicLight *light, double ticFrac,
 {
 	outYaw = light->Yaw;
 	outPitch = light->Pitch;
-	AActor *target = light->target;
+	AActor *target = light->target.Get();
 	if (!target)
 		return light->Pos;
 
 	double frac = Net_ModifyObjectFrac(target, ticFrac);
 	double bob = target->GetBobOffset(frac);
-	bool staticTarget = (target->Pos - target->Prev).LengthSquared() < 1e-12
+	bool staticTarget = (target->Pos() - target->Prev).LengthSquared() < 1e-12
 		&& !(target->renderflags & RF_INTERPOLATEANGLES)
 		&& fabs(bob - target->GetBobOffset()) < 1e-9;
 	if (staticTarget)
