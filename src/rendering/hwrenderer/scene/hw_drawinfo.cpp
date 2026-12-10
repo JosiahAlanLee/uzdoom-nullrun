@@ -170,6 +170,8 @@ void HWDrawInfo::StartScene(FRenderViewpoint &parentvp, HWViewpointUniforms *uni
 		VPUniforms.mLightBlendMode = (level.info ? (int)level.info->lightblendmode : 0);
 		VPUniforms.mThickFogDistance = Level->thickfogdistance;
 		VPUniforms.mThickFogMultiplier = Level->thickfogmultiplier;
+		VPUniforms.mBoundedCasterCount = (screen->mShadowMap.Enabled() && gl_light_shadowmap_actors && gl_light_shadowmap_actors_bounded)
+			? screen->mShadowMap.ActorCasterCount() : 0;
 	}
 	mClipper->SetViewpoint(Viewpoint);
 	vClipper->SetViewpoint(Viewpoint);

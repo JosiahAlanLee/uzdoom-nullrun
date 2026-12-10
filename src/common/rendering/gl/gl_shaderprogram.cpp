@@ -358,7 +358,7 @@ void FShadowMapShader::Bind()
 		FString prolog = Uniforms.CreateDeclaration("Uniforms", fields);
 		FString fragment = GetStringFromLump(fileSystem.CheckNumForFullName("shaders/pp/shadowmap.fp"));
 		if (modelDepth)
-			fragment.Substitute("vec4 caster = casters[i];", "vec4 caster = casters[i];\nif (caster.w > 0.0 && (any(lessThan(abs(ModelShadowRows-vec4(lightIndex)),vec4(.1))) || abs(PlayerShadowRow-float(lightIndex))<.1)) continue;");
+			fragment.Substitute("vec4 caster = casters[i * 2];", "vec4 caster = casters[i * 2];\nif (caster.w > 0.5 && (any(lessThan(abs(ModelShadowRowsA - vec4(lightIndex)), vec4(0.1))) || any(lessThan(abs(ModelShadowRowsB - vec4(lightIndex)), vec4(0.1))))) continue;");
 
 		shader.reset(new FShaderProgram());
 		shader->Compile(FShaderProgram::Vertex, "shaders/pp/screenquad.vp", "", 430);

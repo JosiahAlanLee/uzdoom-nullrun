@@ -230,11 +230,15 @@ class FShader
 	unsigned int hFragProg;
 	FName mName;
 	bool mHasModelShadows = false;
-	int mModelShadowEnabled = -1;
+	int mModelShadowCount = -1;
+	int mModelShadowParams = -1;
 	int mModelShadowPositions = -1;
 	int mModelShadowRows = -1;
-	int mModelShadowWeights = -1;
-	int mModelShadowLastEnabled = 0;
+	int mModelShadowTileMasks = -1;
+	int mModelShadowSpotRight = -1;
+	int mModelShadowSpotUp = -1;
+	int mModelShadowSpotFwd = -1;
+	int mModelShadowLastCount = 0;
 	unsigned int mModelShadowVersion = ~0u;
 
 	FBufferedUniform1f muDesaturation;

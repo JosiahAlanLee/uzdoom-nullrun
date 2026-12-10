@@ -83,6 +83,35 @@ CUSTOM_CVAR(Float, gl_light_shadowmap_actorsdist, 2048.0, CVAR_ARCHIVE | CVAR_GL
 // than its body and makes the column shadow too fat.
 CVAR(Bool, gl_light_shadowmap_actors_renderradius, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 
+// Clip actor column shadows to each actor's vertical [zBottom, zTop] range.
+// Off reverts to the legacy infinite floor-to-ceiling 2D column in shadowmap.fp.
+CVAR(Bool, gl_light_shadowmap_actors_bounded, true, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+
+// Render true 2D silhouette shadow maps (cube for point lights, single frustum
+// for spotlights) for model casters on the top N contributing lights (OpenGL).
+// Off falls back to bounded columns (or legacy columns when bounded is off).
+CVAR(Bool, gl_light_shadowmap_silhouettes, true, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+
+// Maximum number of lights receiving a 2D model silhouette shadow map (1..8).
+CUSTOM_CVAR(Int, gl_light_shadowmap_silhouettes_lights, 4, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+{
+	if (self < 1)
+		self = 1;
+	else if (self > IShadowMap::MAX_SILHOUETTE_LIGHTS)
+		self = IShadowMap::MAX_SILHOUETTE_LIGHTS;
+}
+
+// Per-face resolution of the 2D silhouette shadow atlas (256, 512, or 1024).
+CUSTOM_CVAR(Int, gl_light_shadowmap_silhouettes_size, 512, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+{
+	if (self >= 1024)
+		self = 1024;
+	else if (self >= 512)
+		self = 512;
+	else
+		self = 256;
+}
+
 ADD_STAT(shadowmap)
 {
 	FString out;
@@ -111,7 +140,7 @@ CUSTOM_CVAR(Int, gl_shadowmap_quality, 1024, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 bool IShadowMap::ShadowTest(const DVector3 &lpos, const DVector3 &pos)
 {
 	if (mAABBTree && gl_light_shadowmap)
-		return mAABBTree->RayTest(lpos, pos, mCasters.Data(), mCasters.Size() / 4) >= 1.0f;
+		return mAABBTree->RayTest(lpos, pos, mCasters.Data(), mCasters.Size() / 8, gl_light_shadowmap_actors_bounded) >= 1.0f;
 	else
 		return true;
 }

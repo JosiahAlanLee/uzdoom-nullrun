@@ -45,6 +45,9 @@
 #include "hw_bonebuffer.h"
 #include "hw_models.h"
 #include "hw_cvars.h"
+#include "models.h"
+#include "actorinlines.h"
+#include "d_net.h"
 #include "hwrenderer/data/hw_viewpointbuffer.h"
 #include "hwrenderer/scene/hw_fakeflat.h"
 #include "hwrenderer/scene/hw_clipper.h"
@@ -56,6 +59,12 @@
 
 EXTERN_CVAR(Bool, cl_capfps)
 EXTERN_CVAR(Bool, gl_light_shadowmap_models)
+EXTERN_CVAR(Bool, gl_playerlamp_modelshadow)
+
+static bool UseSilhouetteShadows()
+{
+	return gl_light_shadowmap_silhouettes && !screen->IsVulkan() && (gl_light_shadowmap_actors || gl_light_shadowmap_models);
+}
 extern bool NoInterpolateView;
 
 // Camera immersion is a render-local read-only hook for the Pd director. It
@@ -196,9 +205,49 @@ struct CasterCandidate
 	double dist2;
 };
 
-static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActor *camera, double ticFrac)
+static DVector3 InterpolatedLightPos(const FDynamicLight *light, double ticFrac, DAngle &outYaw, DAngle &outPitch)
+{
+	outYaw = light->Yaw;
+	outPitch = light->Pitch;
+	AActor *target = light->target;
+	if (!target)
+		return light->Pos;
+
+	double frac = Net_ModifyObjectFrac(target, ticFrac);
+	double bob = target->GetBobOffset(frac);
+	bool staticTarget = (target->Pos - target->Prev).LengthSquared() < 1e-12
+		&& !(target->renderflags & RF_INTERPOLATEANGLES)
+		&& fabs(bob - target->GetBobOffset()) < 1e-9;
+	if (staticTarget)
+		return light->Pos;
+
+	DVector3 base = target->InterpolatedPosition(frac);
+	DRotator ang = (target->renderflags & RF_INTERPOLATEANGLES) ? target->InterpolatedAngles(frac) : target->Angles;
+	if (light->IsSpot())
+	{
+		outYaw = ang.Yaw;
+		if (!light->explicitpitch)
+			outPitch = ang.Pitch;
+	}
+
+	double s = ang.Yaw.Sin();
+	double c = ang.Yaw.Cos();
+	DVector3 p(
+		base.X + light->m_off.X * c + light->m_off.Y * s,
+		base.Y + light->m_off.X * s - light->m_off.Y * c,
+		base.Z + light->m_off.Z + bob);
+	if (!(target->flags5 & MF5_NOINTERACTION))
+	{
+		if (p.Z < target->floorz + 5.0) p.Z = target->floorz + 5.0;
+		else if (p.Z > target->ceilingz - 5.0) p.Z = target->ceilingz - 5.0;
+	}
+	return p;
+}
+
+static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActor *camera, double ticFrac, TArray<FVector4> &modelSpheres)
 {
 	static const unsigned int MAX_CASTERS = 32;
+	modelSpheres.Clear();
 
 	DVector3 campos = camera->InterpolatedPosition(ticFrac);
 	double camx = campos.X;
@@ -227,7 +276,8 @@ static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActo
 				if (mo == camera && !gl_light_shadowmap_actors_self) continue;
 				if (!seen.insert(mo).second) continue;
 
-				DVector3 mopos = mo->InterpolatedPosition(ticFrac);
+				double frac = Net_ModifyObjectFrac(mo, ticFrac);
+				DVector3 mopos = mo->InterpolatedPosition(frac);
 				double dx = mopos.X - camx;
 				double dy = mopos.Y - camy;
 				double dist2 = dx * dx + dy * dy;
@@ -248,18 +298,31 @@ static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActo
 		candidates.Resize(MAX_CASTERS);
 	}
 
+	const bool useSilhouettes = UseSilhouetteShadows();
 	sm->SetActorCasterCount(gl_light_shadowmap_actors ? candidates.Size() : 0);
 	sm->ModelTicFrac = ticFrac;
 	for (unsigned int i = 0; i < candidates.Size(); i++)
 	{
 		const CasterCandidate &candidate = candidates[i];
 		AActor *mo = candidate.actor;
-		if (gl_light_shadowmap_models && !screen->IsVulkan()) sm->ModelCasters.Push(mo);
+		double frac = Net_ModifyObjectFrac(mo, ticFrac);
+		float zBottom = float(candidate.pos.Z + mo->GetBobOffset(frac) - mo->Floorclip);
+		float zTop = zBottom + std::max(0.0f, float(mo->Height));
+		if (useSilhouettes)
+		{
+			sm->ModelCasters.Push(mo);
+			if (mo->RenderStyle == DefaultRenderStyle() && mo->Alpha >= 1.0 && mo->state != nullptr
+				&& FindModelFrame(mo, mo->sprite, mo->frame, !!(mo->flags & MF_DROPPED)) != nullptr)
+			{
+				float reach = std::max(float(mo->RenderRadius()), float(mo->radius)) * 2.0f + std::max(32.0f, float(mo->Height) * 0.75f) + 64.0f;
+				modelSpheres.Push(FVector4(float(candidate.pos.X), float(candidate.pos.Y), 0.5f * (zBottom + zTop), reach));
+			}
+		}
 		// Floats, like the light list: the shadow map only stores relative
-		// 2D distances, and the GPU path works in floats anyway.
+		// distances, and the GPU path works in floats anyway.
 		float cradius = gl_light_shadowmap_actors_renderradius ? (float)mo->RenderRadius() : (float)mo->radius;
 		if (gl_light_shadowmap_actors)
-			sm->SetActorCaster(i, (float)candidate.pos.X, (float)candidate.pos.Y, cradius);
+			sm->SetActorCaster(i, (float)candidate.pos.X, (float)candidate.pos.Y, cradius, zBottom, zTop);
 	}
 }
 
@@ -271,9 +334,33 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 	IShadowMap* sm = &screen->mShadowMap;
 	sm->ModelCasters.Clear();
 	sm->ModelDepthReady = false;
+	sm->ClearSilhouetteLights();
+	const bool useSilhouettes = UseSilhouetteShadows();
+
+	// Gather actor casters first so silhouette light selection only spends
+	// atlas slots on lights whose radius reaches at least one model caster.
+	TArray<FVector4> modelSpheres;
+	if ((gl_light_shadowmap_actors || useSilhouettes) && camera != nullptr)
+	{
+		CollectActorShadowCasters(sm, Level, camera, ticFrac, modelSpheres);
+	}
+	else
+	{
+		sm->SetActorCasterCount(0);
+	}
+
 	int lightindex = 0;
 	struct FogCandidate { const void *source; float position[4], color[4], score; };
+	struct SilhouetteCandidate
+	{
+		const void *source;
+		IShadowMap::SilhouetteLight light;
+		double score;
+		int lightIndex;
+	};
 	std::vector<FogCandidate> fogCandidates;
+	std::vector<SilhouetteCandidate> silCandidates;
+	DVector3 camPos = camera ? camera->InterpolatedPosition(ticFrac) : DVector3(0, 0, 0);
 	DVector3 anchor = camera ? camera->Pos() : DVector3(0, 0, 0);
 	bool stable = false;
 	for (const auto &shader : PostProcessShaders) if (shader.FogLayer && shader.Enabled)
@@ -289,6 +376,7 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 	if (sm->FogLevel != Level || fogTime < sm->FogLastTime)
 	{
 		for (int j=0;j<4;++j) { sm->FogSources[j]=nullptr; sm->FogWeights[j]=0; }
+		for (int j=0;j<IShadowMap::MAX_SILHOUETTE_LIGHTS;++j) sm->SilhouetteSources[j]=nullptr;
 		sm->FogLastTime = -1; sm->FogLevel = Level;
 	}
 	double dt = sm->FogLastTime < 0 ? 1.0/60.0 : std::max(0.0, std::min(.05, fogTime-sm->FogLastTime));
@@ -302,7 +390,7 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 	{
 		IShadowMap::LightsProcessed++;
 		// A convex room needs no wall shadow map, but still needs actor columns.
-		const bool actorShadows = (gl_light_shadowmap_actors || (gl_light_shadowmap_models && !screen->IsVulkan())) && !light->DontShadowmap();
+		const bool actorShadows = (gl_light_shadowmap_actors || useSilhouettes) && !light->DontShadowmap();
 		if ((light->shadowmapped || actorShadows) && light->IsActive() && lightindex < 1024)
 		{
 			IShadowMap::LightsShadowmapped++;
@@ -339,6 +427,105 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 				c.score = (light->Pos - anchor).LengthSquared();
 				for (int j = 0; j < 4; ++j) if (stable && sm->FogSources[j] == light) c.score *= .72f;
 				fogCandidates.push_back(c);
+			}
+
+			// Silhouette shadow candidate selection: rank ALL shadow-casting lights
+			// (point and spot, level-placed and actor-attached/owned) by contribution
+			// near the camera, restricted to lights that reach at least one model caster.
+			if (useSilhouettes && modelSpheres.Size() > 0 && camera
+				&& !light->DontShadowmap() && !light->IsSubtractive()
+				&& !light->DontLightMap() && !light->DontLightOthers()
+				&& light->GetRadius() > 2.f
+				&& (light->GetRed() + light->GetGreen() + light->GetBlue()) > 0
+				&& (!playerLamp || gl_playerlamp_modelshadow))
+			{
+				DAngle lYaw = nullAngle, lPitch = nullAngle;
+				DVector3 lpos = InterpolatedLightPos(light, ticFrac, lYaw, lPitch);
+				float radius = light->GetRadius();
+				bool touchesModel = false;
+				for (const auto &ms : modelSpheres)
+				{
+					double dx = lpos.X - ms.X;
+					double dy = lpos.Y - ms.Y;
+					double dz = lpos.Z - ms.Z;
+					double maxDist = double(radius) + double(ms.W);
+					if (dx * dx + dy * dy + dz * dz <= maxDist * maxDist)
+					{
+						touchesModel = true;
+						break;
+					}
+				}
+				if (touchesModel)
+				{
+					double lum = (std::max(0, light->GetRed()) * 0.2126
+						+ std::max(0, light->GetGreen()) * 0.7152
+						+ std::max(0, light->GetBlue()) * 0.0722) / 255.0;
+					lum *= std::max(0.0, light->GetLightDefIntensity());
+					if (lum > 1e-4)
+					{
+						double d2 = (lpos - camPos).LengthSquared();
+						double r2 = double(radius) * double(radius);
+						double score = (lum * r2) / (d2 + 0.25 * r2 + 4096.0);
+						for (int j = 0; j < IShadowMap::MAX_SILHOUETTE_LIGHTS; ++j)
+						{
+							if (sm->SilhouetteSources[j] == light)
+							{
+								score *= 1.35; // hysteresis prevents slot oscillation at boundaries
+								break;
+							}
+						}
+
+						SilhouetteCandidate sc = {};
+						sc.source = light;
+						sc.score = score;
+						sc.lightIndex = lightindex;
+						sc.light.Position[0] = float(lpos.X);
+						sc.light.Position[1] = float(lpos.Z);
+						sc.light.Position[2] = float(lpos.Y);
+						sc.light.Position[3] = radius;
+						sc.light.DoomPos[0] = float(lpos.X);
+						sc.light.DoomPos[1] = float(lpos.Y);
+						sc.light.DoomPos[2] = float(lpos.Z);
+						sc.light.DoomPos[3] = radius;
+						sc.light.ShadowRow = float(lightindex);
+
+						if (light->IsSpot() && light->pSpotOuterAngle != nullptr)
+						{
+							double cosOuter = light->pSpotOuterAngle->Cos();
+							if (cosOuter > 0.258819) // half-angle < 75 deg: single tight frustum
+							{
+								double sinOuter = sqrt(std::max(0.0, 1.0 - cosOuter * cosOuter));
+								float tanHalf = float((sinOuter / cosOuter) * 1.04);
+								if (tanHalf < 0.08f) tanHalf = 0.08f;
+
+								double cosP = lPitch.Cos();
+								float fx = float(lYaw.Cos() * cosP);
+								float fy = float(-lPitch.Sin());
+								float fz = float(lYaw.Sin() * cosP);
+								float flen = sqrtf(fx * fx + fy * fy + fz * fz);
+								if (flen > 1e-5f)
+								{
+									fx /= flen; fy /= flen; fz /= flen;
+									float refx = 0.f, refy = 1.f, refz = 0.f;
+									if (fabsf(fy) > 0.99f) { refx = 1.f; refy = 0.f; refz = 0.f; }
+									float rx = fy * refz - fz * refy;
+									float ry = fz * refx - fx * refz;
+									float rz = fx * refy - fy * refx;
+									float rlen = sqrtf(rx * rx + ry * ry + rz * rz);
+									rx /= rlen; ry /= rlen; rz /= rlen;
+									float ux = ry * fz - rz * fy;
+									float uy = rz * fx - rx * fz;
+									float uz = rx * fy - ry * fx;
+
+									sc.light.SpotRight[0] = rx; sc.light.SpotRight[1] = ry; sc.light.SpotRight[2] = rz; sc.light.SpotRight[3] = tanHalf;
+									sc.light.SpotUp[0]    = ux; sc.light.SpotUp[1]    = uy; sc.light.SpotUp[2]    = uz; sc.light.SpotUp[3]    = 0.f;
+									sc.light.SpotFwd[0]   = fx; sc.light.SpotFwd[1]   = fy; sc.light.SpotFwd[2]   = fz; sc.light.SpotFwd[3]   = 0.f;
+								}
+							}
+						}
+						silCandidates.push_back(sc);
+					}
+				}
 			}
 			lightindex++;
 		}
@@ -379,21 +566,90 @@ void CollectLights(FLevelLocals* Level, AActor* camera, double ticFrac)
 	if (gl_fog_trace) for(int j=0;j<4;++j)
 		Printf(PRINT_NONOTIFY, "FOGSLOT clock=%d slot=%d x=%.3f y=%.3f row=%.0f weight=%.5f stable=%d\n",Level->maptime,j,sm->FogPositions[j][0],sm->FogPositions[j][1],sm->FogColors[j][3],sm->FogWeights[j],int(stable));
 
-	for (; lightindex < 1024; lightindex++)
+	// Assign the top N silhouette lights, preserving prior slot indices where possible.
+	int maxSil = std::clamp(int(gl_light_shadowmap_silhouettes_lights), 1, IShadowMap::MAX_SILHOUETTE_LIGHTS);
+	if (useSilhouettes && !silCandidates.empty())
 	{
-		sm->SetLight(lightindex, 0, 0, 0, 0);
-	}
+		std::stable_sort(silCandidates.begin(), silCandidates.end(),
+			[](const SilhouetteCandidate &a, const SilhouetteCandidate &b) {
+				return a.score != b.score ? a.score > b.score : a.lightIndex < b.lightIndex;
+			});
+		int take = std::min(maxSil, int(silCandidates.size()));
+		const void *newSources[IShadowMap::MAX_SILHOUETTE_LIGHTS] = {};
+		int assignedIdx[IShadowMap::MAX_SILHOUETTE_LIGHTS];
+		for (int i = 0; i < IShadowMap::MAX_SILHOUETTE_LIGHTS; ++i) assignedIdx[i] = -1;
+		bool candidateUsed[IShadowMap::MAX_SILHOUETTE_LIGHTS] = {};
 
-	// Actor column casters (wishlist item 22a). With the cvar off the list is
-	// empty, the uploaded buffer is zero-sized and both shadow consumers
-	// (CPU RayTest and shadowmap.fp) skip the circle tests entirely.
-	if ((gl_light_shadowmap_actors || (gl_light_shadowmap_models && !screen->IsVulkan())) && camera != nullptr)
-	{
-		CollectActorShadowCasters(sm, Level, camera, ticFrac);
+		// Keep lights that stayed in the top N in their existing slot.
+		for (int s = 0; s < maxSil; ++s)
+		{
+			if (!sm->SilhouetteSources[s]) continue;
+			for (int c = 0; c < take; ++c)
+			{
+				if (!candidateUsed[c] && silCandidates[c].source == sm->SilhouetteSources[s])
+				{
+					assignedIdx[s] = c;
+					newSources[s] = silCandidates[c].source;
+					candidateUsed[c] = true;
+					break;
+				}
+			}
+		}
+		// Fill remaining slots with newly promoted top-N candidates.
+		for (int c = 0; c < take; ++c)
+		{
+			if (candidateUsed[c]) continue;
+			for (int s = 0; s < maxSil; ++s)
+			{
+				if (assignedIdx[s] < 0)
+				{
+					assignedIdx[s] = c;
+					newSources[s] = silCandidates[c].source;
+					candidateUsed[c] = true;
+					break;
+				}
+			}
+		}
+		// Pack active slots compactly into [0 .. SilhouetteLightCount - 1] while retaining stable source memory.
+		int outCount = 0;
+		for (int s = 0; s < maxSil; ++s)
+		{
+			if (assignedIdx[s] >= 0)
+			{
+				sm->SilhouetteSources[outCount] = newSources[s];
+				sm->SilhouetteLights[outCount] = silCandidates[assignedIdx[s]].light;
+				++outCount;
+			}
+		}
+		for (int s = outCount; s < IShadowMap::MAX_SILHOUETTE_LIGHTS; ++s)
+			sm->SilhouetteSources[s] = nullptr;
+		sm->SilhouetteLightCount = outCount;
+
+		// Map each fog slot to its matching silhouette atlas slot (if present).
+		for (int f = 0; f < 5; ++f)
+		{
+			sm->FogSilhouetteSlot[f] = -1;
+			if (sm->FogPositions[f][3] <= 0.f) continue;
+			float frow = sm->FogColors[f][3];
+			for (int s = 0; s < sm->SilhouetteLightCount; ++s)
+			{
+				if (fabsf(sm->SilhouetteLights[s].ShadowRow - frow) < 0.1f)
+				{
+					sm->FogSilhouetteSlot[f] = s;
+					break;
+				}
+			}
+		}
 	}
 	else
 	{
-		sm->SetActorCasterCount(0);
+		for (int s = 0; s < IShadowMap::MAX_SILHOUETTE_LIGHTS; ++s)
+			sm->SilhouetteSources[s] = nullptr;
+	}
+
+	for (; lightindex < 1024; lightindex++)
+	{
+		sm->SetLight(lightindex, 0, 0, 0, 0);
 	}
 }
 

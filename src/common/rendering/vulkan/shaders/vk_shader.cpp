@@ -193,6 +193,7 @@ static const char *shaderBindings = R"(
 
 		float uThickFogDistance;
 		float uThickFogMultiplier;
+		int uBoundedCasterCount;
 	};
 
 	layout(set = 1, binding = 1, std140) uniform readonly MatricesUBO {
@@ -250,6 +251,12 @@ static const char *shaderBindings = R"(
 	layout(set = 1, binding = 4, std430) buffer readonly BoneBufferSSO
 	{
 	    mat4 bones[];
+	};
+
+	// actor shadow caster buffer (bounded columns)
+	layout(set = 1, binding = 5, std430) buffer readonly LightActorCasterSSO
+	{
+	    vec4 actorCasters[];
 	};
 
 	// textures

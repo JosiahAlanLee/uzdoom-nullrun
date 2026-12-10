@@ -42,6 +42,10 @@ EXTERN_CVAR (Bool, gl_light_shadowmap_actors);
 EXTERN_CVAR (Bool, gl_light_shadowmap_actors_self);
 EXTERN_CVAR (Float, gl_light_shadowmap_actorsdist);
 EXTERN_CVAR (Bool, gl_light_shadowmap_actors_renderradius);
+EXTERN_CVAR (Bool, gl_light_shadowmap_actors_bounded);
+EXTERN_CVAR (Bool, gl_light_shadowmap_silhouettes);
+EXTERN_CVAR (Int, gl_light_shadowmap_silhouettes_lights);
+EXTERN_CVAR (Int, gl_light_shadowmap_silhouettes_size);
 EXTERN_CVAR (Int, gl_shadowmap_quality);
 
 EXTERN_CVAR(Int, gl_fogmode)
