@@ -888,7 +888,7 @@ void PPShadowMap::Update(PPRenderState* renderstate)
 	ShadowMapUniforms uniforms;
 	uniforms.ShadowmapQuality = (float)gl_shadowmap_quality;
 	uniforms.NodesCount = screen->mShadowMap.NodesCount();
-	uniforms.ActorCasterCount = screen->mShadowMap.ActorCasterCount();
+	uniforms.ActorCasterCount = gl_light_shadowmap_actors_bounded ? 0 : screen->mShadowMap.ActorCasterCount();
 
 	renderstate->PushGroup("shadowmap");
 
@@ -1048,6 +1048,14 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
         AddUniformField(offset, "FogPlayerDirection", UniformType::Vec4, 16);
         AddUniformField(offset, "FogPlayerInner", UniformType::Float, sizeof(float));
         AddUniformField(offset, "FogModelShadows", UniformType::Int, sizeof(int));
+        AddUniformField(offset, "FogModelShadowParams", UniformType::Vec4, 16);
+        for (int i = 0; i < 5; ++i)
+        {
+            AddUniformField(offset, FStringf("FogModelSlotInfo%d", i), UniformType::IVec4, 16);
+            AddUniformField(offset, FStringf("FogModelSpotRight%d", i), UniformType::Vec4, 16);
+            AddUniformField(offset, FStringf("FogModelSpotUp%d", i), UniformType::Vec4, 16);
+            AddUniformField(offset, FStringf("FogModelSpotFwd%d", i), UniformType::Vec4, 16);
+        }
     }
 	UniformStructSize = ((int)offset + 15) / 16 * 16;
 
@@ -1090,13 +1098,19 @@ PPCustomShaderInstance::PPCustomShaderInstance(PostProcessShader *desc, std::uni
 	if (Desc->FogLayer)
 	{
 		uniformTextures.AppendFormat("layout(binding=%d) uniform sampler2D FogModelShadowMap;\n", DepthTextureBinding + 2);
-		uniformTextures.AppendFormat("#define MODEL_SHADOW_FACE %d.0\n#define MODEL_SHADOW_NEAR %.4f\n#define MODEL_SHADOW_FAR %.4f\n", ModelShadowFaceSize(), ModelShadowBias(), ModelShadowBias() * 4.f);
 		uniformTextures += GetStringFromLump(fileSystem.CheckNumForFullName("shaders/glsl/modelshadow_sample.glsl"));
 		uniformTextures += R"(
 float FogModelVisibility(vec3 doomPosition, int lightSlot) {
-    if(FogModelShadows==0) return 1.0;
-    vec4 p[5]=vec4[5](FogLightPosition0,FogLightPosition1,FogLightPosition2,FogLightPosition3,FogLightPosition4);
-    return sampleModelShadow(FogModelShadowMap,(doomPosition-p[lightSlot].xyz).xzy,lightSlot,FogModelShadows);
+    if (FogModelShadows == 0 || lightSlot < 0 || lightSlot >= 5) return 1.0;
+    ivec4 info[5] = ivec4[5](FogModelSlotInfo0, FogModelSlotInfo1, FogModelSlotInfo2, FogModelSlotInfo3, FogModelSlotInfo4);
+    int slot = info[lightSlot].x;
+    int faceMask = info[lightSlot].y;
+    if (slot < 0 || faceMask == 0) return 1.0;
+    vec4 p[5] = vec4[5](FogLightPosition0, FogLightPosition1, FogLightPosition2, FogLightPosition3, FogLightPosition4);
+    vec4 sr[5] = vec4[5](FogModelSpotRight0, FogModelSpotRight1, FogModelSpotRight2, FogModelSpotRight3, FogModelSpotRight4);
+    vec4 su[5] = vec4[5](FogModelSpotUp0, FogModelSpotUp1, FogModelSpotUp2, FogModelSpotUp3, FogModelSpotUp4);
+    vec4 sf[5] = vec4[5](FogModelSpotFwd0, FogModelSpotFwd1, FogModelSpotFwd2, FogModelSpotFwd3, FogModelSpotFwd4);
+    return sampleModelShadowSlot(FogModelShadowMap, (doomPosition - p[lightSlot].xyz).xzy, slot, faceMask, sr[lightSlot], su[lightSlot].xyz, sf[lightSlot].xyz, FogModelShadowParams);
 }
 )";
 	}
@@ -1339,11 +1353,27 @@ void PPCustomShaderInstance::SetUniforms(PPRenderState *renderstate)
 	}
 	if (Desc->FogLayer)
 	{
-		memcpy(&uniforms[FieldOffset["FogPlayerDirection"]], screen->mShadowMap.FogPlayerDirection, 16);
-		memcpy(&uniforms[FieldOffset["FogPlayerInner"]], &screen->mShadowMap.FogPlayerInner, sizeof(float));
-		int ready = (screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady && !screen->IsVulkan())
-			? int(screen->mShadowMap.ModelTileMask) : 0;
+		auto &sm = screen->mShadowMap;
+		memcpy(&uniforms[FieldOffset["FogPlayerDirection"]], sm.FogPlayerDirection, 16);
+		memcpy(&uniforms[FieldOffset["FogPlayerInner"]], &sm.FogPlayerInner, sizeof(float));
+		int ready = (sm.Enabled() && sm.ModelDepthReady && sm.SilhouetteLightCount > 0 && !screen->IsVulkan()) ? 1 : 0;
 		memcpy(&uniforms[FieldOffset["FogModelShadows"]], &ready, sizeof(ready));
+		float bias = ModelShadowBias();
+		float params[4] = { float(sm.ModelAtlasFaceSize), bias, bias * 4.f, float(sm.ModelAtlasRows) };
+		memcpy(&uniforms[FieldOffset["FogModelShadowParams"]], params, 16);
+		for (int i = 0; i < 5; ++i)
+		{
+			int slot = ready ? sm.FogSilhouetteSlot[i] : -1;
+			int info[4] = { slot, (slot >= 0 && slot < sm.SilhouetteLightCount) ? int(sm.SilhouetteLights[slot].TileMask) : 0, 0, 0 };
+			float zero[4] = {};
+			const float *sr = (slot >= 0 && slot < sm.SilhouetteLightCount) ? sm.SilhouetteLights[slot].SpotRight : zero;
+			const float *su = (slot >= 0 && slot < sm.SilhouetteLightCount) ? sm.SilhouetteLights[slot].SpotUp : zero;
+			const float *sf = (slot >= 0 && slot < sm.SilhouetteLightCount) ? sm.SilhouetteLights[slot].SpotFwd : zero;
+			memcpy(&uniforms[FieldOffset[FStringf("FogModelSlotInfo%d", i)]], info, 16);
+			memcpy(&uniforms[FieldOffset[FStringf("FogModelSpotRight%d", i)]], sr, 16);
+			memcpy(&uniforms[FieldOffset[FStringf("FogModelSpotUp%d", i)]], su, 16);
+			memcpy(&uniforms[FieldOffset[FStringf("FogModelSpotFwd%d", i)]], sf, 16);
+		}
 	}
 	if (Desc->FogLayer) for (int i = 0; i < 5; ++i)
 	{

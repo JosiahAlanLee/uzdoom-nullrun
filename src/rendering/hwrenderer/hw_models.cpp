@@ -37,6 +37,7 @@
 
 CVAR(Bool, gl_light_models, true, CVAR_ARCHIVE)
 EXTERN_CVAR(Bool, gl_light_shadowmap_models)
+EXTERN_CVAR(Bool, gl_light_shadowmap_silhouettes)
 
 static std::unordered_set<AActor *> ShadowPoses;
 
@@ -51,7 +52,7 @@ void AnimateModelBones(AActor *actor, double ticFrac)
 	// Both shadow and colour passes use the same procedural pose. In the
 	// opt-in path, a render-scope hook also runs for offscreen casters, once
 	// per main view rather than once per cube face or visible portal copy.
-	if (gl_light_shadowmap_models && !screen->IsVulkan() && !ShadowPoses.insert(actor).second) return;
+	if ((gl_light_shadowmap_silhouettes || gl_light_shadowmap_models) && !screen->IsVulkan() && !ShadowPoses.insert(actor).second) return;
 	IFVIRTUALPTR(actor, AActor, AnimateBones)
 	{
 		CallVM<void>(func, actor, ticFrac);
