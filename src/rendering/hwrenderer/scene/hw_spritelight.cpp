@@ -312,10 +312,13 @@ void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVec
 
 bool NR_IsPlayerOwnedLight(const FDynamicLight *light)
 {
-	if (!light || !light->target) return false;
-	const AActor *t = light->target;
+	if (!light) return false;
+	// target is a GC-tracked TObjPtr, whose accessors are non-const
+	AActor *t = const_cast<FDynamicLight *>(light)->target;
+	if (!t) return false;
 	if (t->player != nullptr) return true;
-	if (t->master != nullptr && t->master->player != nullptr) return true;
+	AActor *m = t->master;
+	if (m != nullptr && m->player != nullptr) return true;
 	return false;
 }
 
@@ -325,7 +328,8 @@ float NR_GetLightEffectiveScale(const FDynamicLight *light)
 	const float sGlobal = NR_GetSmoothedLightScale(light->Level);
 	float sSec = NR_GetSectorLightMul(light->Level, light->Sector);
 	// Survey Station & Mandrel fallen work lamps pre-baked cave 0.35 in args[] with special2 == 350
-	if (!light->owned && light->target && light->target->special2 == 350 && sSec < 0.99f)
+	AActor *t = const_cast<FDynamicLight *>(light)->target;
+	if (!light->owned && t && t->special2 == 350 && sSec < 0.99f)
 	{
 		sSec = clamp(sSec / 0.35f, 0.20f, 2.50f);
 	}
