@@ -458,8 +458,16 @@ inline float Dist2(float x1,float y1,float x2,float y2)
 	return sqrtf((x1-x2)*(x1-x2)+(y1-y2)*(y1-y2));
 }
 
+struct FWeaponOwnLightRigid
+{
+	DVector3 CameraPos;
+	double EyeZ;
+	DAngle Yaw;
+	DAngle Pitch;
+};
+
 bool hw_SetPlaneTextureRotation(const HWSectorPlane * secplane, FGameTexture * gltexture, VSMatrix &mat);
-void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVector3 *samplePos = nullptr, float sampleRadius = 0.f);
+void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVector3 *samplePos = nullptr, float sampleRadius = 0.f, const FWeaponOwnLightRigid *ownLightRigid = nullptr);
 LightProbe* FindLightProbe(FLevelLocals* level, float x, float y, float z);
 
 extern const float LARGE_VALUE;
@@ -467,5 +475,5 @@ extern const float LARGE_VALUE;
 struct FDynLightData;
 struct FDynamicLight;
 bool GetLight(FDynLightData& dld, int group, Plane& p, FDynamicLight* light, bool checkside);
-void AddLightToList(FDynLightData &dld, int group, FDynamicLight* light, bool forceAttenuate);
+void AddLightToList(FDynLightData &dld, int group, FDynamicLight* light, bool forceAttenuate, const DVector3 *overridePos = nullptr, const DAngle *overrideYaw = nullptr, const DAngle *overridePitch = nullptr);
 void SetSplitPlanes(FRenderState& state, const secplane_t& top, const secplane_t& bottom);
