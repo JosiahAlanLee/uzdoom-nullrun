@@ -956,11 +956,9 @@ vec4 getLightColor(Material material, float fogdist, float fogfactor)
 	color.rgb = mix(color.rgb, material.Glow.rgb, material.Glow.a);
 
 	//
-	// apply brightmaps (scaled smoothly with world brightness so dark rooms aren't held up by unscaled panes)
+	// apply brightmaps. Null Run 12-11 (owner: "Glowing things should stay bright"): glows are not scaled by the world light setting
 	//
-	float nrVMax = clamp(max(vColor.r, max(vColor.g, vColor.b)), 0.0, 1.0);
-	float nrBrightRef = (uLightLevel >= 0.999) ? nrVMax : ((uLightLevel >= 0.0) ? clamp(uLightLevel * 2.0, 0.0, 1.0) : nrVMax);
-	color.rgb = min(color.rgb + material.Bright.rgb * mix(0.30, 1.0, nrBrightRef), 1.0);
+	color.rgb = min(color.rgb + material.Bright.rgb, 1.0);
 #endif
 
 	//
