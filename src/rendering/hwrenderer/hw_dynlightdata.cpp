@@ -21,6 +21,7 @@
 #include"hw_cvars.h"
 #include "v_video.h"
 #include "hwrenderer/scene/hw_drawstructs.h"
+#include "hwrenderer/scene/hw_lighting.h"
 
 // If we want to share the array to avoid constant allocations it needs to be thread local unless it'd be littered with expensive synchronization.
 thread_local FDynLightData lightdata;
@@ -44,7 +45,7 @@ CVAR (Bool, gl_light_particles, true, CVAR_ARCHIVE | CVAR_GLOBALCONFIG);
 bool GetLight(FDynLightData& dld, int group, Plane & p, FDynamicLight * light, bool checkside)
 {
 	DVector3 pos = light->PosRelative(group);
-	float radius = (light->GetRadius());
+	float radius = light->GetRadius() * NR_GetLightRadiusScale(light);
 
 	auto dist = fabs(p.DistToPoint((float)pos.X, (float)pos.Z, (float)pos.Y));
 
@@ -69,7 +70,7 @@ void AddLightToList(FDynLightData &dld, int group, FDynamicLight * light, bool f
 	int i = 0;
 
 	DVector3 pos = overridePos ? *overridePos : light->PosRelative(group);
-	float radius = light->GetRadius();
+	float radius = light->GetRadius() * NR_GetLightRadiusScale(light);
 
 	float cs;
 	if (light->IsAdditive())
@@ -85,8 +86,8 @@ void AddLightToList(FDynLightData &dld, int group, FDynamicLight * light, bool f
 	if (light->target && (light->target->renderflags2 & RF2_LIGHTMULTALPHA))
 		cs *= (float)light->target->Alpha;
 
-	// Multiply intensity from GLDEFS
-	cs *= (float)light->GetLightDefIntensity();
+	// Multiply intensity from GLDEFS and Null Run Carbon world/lamp light scale
+	cs *= (float)light->GetLightDefIntensity() * NR_GetLightColorScale(light);
 
 	float r = light->GetRed() / 255.0f * cs;
 	float g = light->GetGreen() / 255.0f * cs;
@@ -104,11 +105,11 @@ void AddLightToList(FDynLightData &dld, int group, FDynamicLight * light, bool f
 	}
 
 	float shadowIndex;
-	if (screen->mShadowMap.Enabled()) // note: with shadowmaps switched off, we cannot rely on properly set indices anymore.
+	if (screen->mShadowMap.Enabled() && !light->DontShadowmap()) // 1..1024 = wall+actor shadowmap; 1025 = interior actor/silhouette shadows
 	{
 		shadowIndex = light->mShadowmapIndex + 1.0f;
 	}
-	else shadowIndex = 1025.f;
+	else shadowIndex = 1026.f;
 	// Store attenuate flag in the sign bit of the float.
 	if (light->IsAttenuated() || forceAttenuate) shadowIndex = -shadowIndex;
 

@@ -25,6 +25,7 @@
 #include "hw_dynlightdata.h"
 #include "hw_shadowmap.h"
 #include "hw_cvars.h"
+#include "hw_lighting.h"
 #include "hwrenderer/scene/hw_drawinfo.h"
 #include "hwrenderer/scene/hw_drawstructs.h"
 #include "models.h"
@@ -148,7 +149,7 @@ void HWDrawInfo::GetDynSpriteLight(AActor *self, float x, float y, float z, FSec
 				}
 
 				dist = (float)L.LengthSquared();
-				radius = light->GetRadius();
+				radius = light->GetRadius() * NR_GetLightRadiusScale(light);
 
 				if (dist < radius * radius)
 				{
@@ -183,10 +184,11 @@ void HWDrawInfo::GetDynSpriteLight(AActor *self, float x, float y, float z, FSec
 							lb *= alpha;
 						}
 
-						// Get GLDEFS intensity
-						lr *= light->GetLightDefIntensity();
-						lg *= light->GetLightDefIntensity();
-						lb *= light->GetLightDefIntensity();
+						// Get GLDEFS intensity and Null Run Carbon world/lamp light scale
+						const float nrScale = NR_GetLightColorScale(light);
+						lr *= light->GetLightDefIntensity() * nrScale;
+						lg *= light->GetLightDefIntensity() * nrScale;
+						lb *= light->GetLightDefIntensity() * nrScale;
 
 						if (light->IsSubtractive())
 						{
@@ -282,7 +284,7 @@ void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVec
 								overridePitch = &rigidPitch;
 							}
 						}
-						float radius = (float)(light->GetRadius() + actorradius);
+						float radius = (float)(light->GetRadius() * NR_GetLightRadiusScale(light) + actorradius);
 						double dx = pos.X - x;
 						double dy = pos.Y - y;
 						double dz = pos.Z - z;
@@ -300,4 +302,156 @@ void hw_GetDynModelLight(AActor *self, FDynLightData &modellightdata, const DVec
 			}
 		});
 	}
+}
+
+//==========================================================================
+//
+// Null Run Carbon Lighting — Dynamic Light Classification & Rendered Sample
+//
+//==========================================================================
+
+bool NR_IsPlayerOwnedLight(const FDynamicLight *light)
+{
+	if (!light) return false;
+	// target is a GC-tracked TObjPtr, whose accessors are non-const
+	AActor *t = const_cast<FDynamicLight *>(light)->target;
+	if (!t) return false;
+	if (t->player != nullptr) return true;
+	AActor *m = t->master;
+	if (m != nullptr && m->player != nullptr) return true;
+	return false;
+}
+
+float NR_GetLightEffectiveScale(const FDynamicLight *light)
+{
+	if (!light) return 1.0f;
+	const float sGlobal = NR_GetSmoothedLightScale(light->Level);
+	float sSec = NR_GetSectorLightMul(light->Level, light->Sector);
+	// Survey Station & Mandrel fallen work lamps pre-baked cave 0.35 in args[] with special2 == 350
+	AActor *t = const_cast<FDynamicLight *>(light)->target;
+	if (!light->owned && t && t->special2 == 350 && sSec < 0.99f)
+	{
+		sSec = clamp(sSec / 0.35f, 0.20f, 2.50f);
+	}
+	return clamp(sGlobal * sSec, 0.0f, 3.0f);
+}
+
+float NR_GetLightRadiusScale(const FDynamicLight *light)
+{
+	if (!light || light->IsSubtractive() || NR_IsPlayerOwnedLight(light))
+		return 1.0f;
+	const float s = NR_GetSmoothedLightScale(light->Level) * NR_GetSectorLightMul(light->Level, light->Sector);
+	if (s >= 1.0f) return 1.0f;
+	return 0.86f + 0.14f * clamp(s, 0.0f, 1.0f);
+}
+
+float NR_GetLightColorScale(const FDynamicLight *light)
+{
+	if (!light || light->IsSubtractive())
+		return 1.0f;
+	if (NR_IsPlayerOwnedLight(light))
+		return clamp((float)nr_lamp_brightness, 0.25f, 2.00f);
+	const float s = NR_GetLightEffectiveScale(light);
+	if (s <= 0.0f) return 0.0f;
+	// Compensate 2D pool radius tightening so integrated screen flux scales linearly with nr_light_scale
+	return (s < 1.0f) ? std::pow(s, 0.82f) : s;
+}
+
+double NR_SampleRenderedLight(AActor *self, double x, double y, double z)
+{
+	if (!self || !self->Level) return 0.0;
+	FLevelLocals *Level = self->Level;
+	subsector_t *sub = Level->PointInRenderSubsector(DVector2(x, y));
+	if (!sub || !sub->sector || !sub->section) return 0.0;
+	sector_t *sector = sub->sector;
+	FSection *sec = sub->section;
+	const int portalgroup = sector->PortalGroup;
+
+	// 1. Sector ambient matching gl_lightmode = 1 (R_ZDoomColormap) + low-scale floor
+	const float sGlobal = NR_GetSmoothedLightScale(Level);
+	const float L = clamp(float(sector->lightlevel) * sGlobal, 0.0f, 255.0f);
+	const float cmap = clamp((2.0f - (L + 12.0f) / 128.0f) * 31.0f, 0.0f, 31.0f) / 32.0f;
+	float secAmbient = 1.0f - cmap;
+	if (sGlobal < 0.5f)
+	{
+		const float minVis = clamp((float)nr_min_visibility, 0.0f, 1.0f);
+		const float floorScale = (minVis * 0.30f) + (1.0f - minVis * 0.30f) * clamp(sGlobal / 0.5f, 0.0f, 1.0f);
+		secAmbient *= floorScale;
+	}
+	double totalLum = double(secAmbient) * 255.0;
+
+	// 2. All active FDynamicLights touching this section (thinkers, GLDEFS, twins, A_AttachLight Survey Lamp)
+	if (Level->lightlists.flat_dlist.SSize() > sec->Index())
+	{
+		TMap<FDynamicLight *, std::unique_ptr<FLightNode>>::Iterator it(Level->lightlists.flat_dlist[sec->Index()]);
+		TMap<FDynamicLight *, std::unique_ptr<FLightNode>>::Pair *pair;
+		while (it.NextPair(pair))
+		{
+			auto node = pair->Value.get();
+			if (!node || !node->lightsource) continue;
+			FDynamicLight *light = node->lightsource;
+			if (!light->IsActive() || light->IsSubtractive() || light->target == self) continue;
+
+			double lx = light->X(), ly = light->Y(), lz = light->Z();
+			bool sameGroup = true;
+			if (Level->Displacements.size > 0 && light->Sector)
+			{
+				int fromgroup = light->Sector->PortalGroup;
+				if (fromgroup != portalgroup && fromgroup != 0 && portalgroup != 0)
+				{
+					DVector2 offset = Level->Displacements.getOffset(fromgroup, portalgroup);
+					lx += offset.X;
+					ly += offset.Y;
+					sameGroup = false;
+				}
+			}
+
+			const float radius = light->GetRadius() * NR_GetLightRadiusScale(light);
+			if (radius <= 0.0f) continue;
+
+			FVector3 diff(float(x - lx), float(y - ly), float(z - lz));
+			const float dist2 = (float)diff.LengthSquared();
+			if (dist2 >= radius * radius) continue;
+
+			const float dist = std::sqrt(dist2);
+			float frac = 1.0f - (dist / radius);
+
+			if (light->IsSpot() && dist > 1.0e-4f)
+			{
+				FVector3 dir = diff * (-1.0f / dist);
+				DAngle negPitch = -light->Pitch;
+				DAngle Angle = light->Yaw;
+				double xyLen = negPitch.Cos();
+				double spotDirX = -Angle.Cos() * xyLen;
+				double spotDirY = -Angle.Sin() * xyLen;
+				double spotDirZ = -negPitch.Sin();
+				double cosDir = dir.X * spotDirX + dir.Y * spotDirY + dir.Z * spotDirZ;
+				frac *= (float)smoothstep(light->pSpotOuterAngle->Cos(), light->pSpotInnerAngle->Cos(), cosDir);
+			}
+			if (frac <= 0.001f) continue;
+
+			// 3D wall + bounded pillar/prop column occlusion via level AABB tree & shadow casters
+			if (sameGroup && screen && screen->mShadowMap.Enabled() && !light->DontShadowmap())
+			{
+				if (!screen->mShadowMap.ShadowTest(light->Pos, DVector3(x, y, z)))
+					continue;
+			}
+
+			float lr = float(light->GetRed());
+			float lg = float(light->GetGreen());
+			float lb = float(light->GetBlue());
+			if (light->target && (light->target->renderflags2 & RF2_LIGHTMULTALPHA))
+			{
+				const float a = float(light->target->Alpha);
+				lr *= a; lg *= a; lb *= a;
+			}
+			float scale = float(light->GetLightDefIntensity()) * NR_GetLightColorScale(light);
+			if (NR_IsPlayerOwnedLight(light))
+				scale *= 1.65f; // Strong repulsion weight inside the player's Survey Lamp beam
+
+			const float lum = (0.2126f * lr + 0.7152f * lg + 0.0722f * lb) * scale;
+			totalLum += double(lum * frac);
+		}
+	}
+	return clamp(totalLum, 0.0, 500.0);
 }

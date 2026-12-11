@@ -465,7 +465,7 @@ vec2 softshadow[9 * 3] = vec2[](
 float shadowAttenuation(vec4 lightpos, float lightcolorA)
 {
 	float shadowIndex = abs(lightcolorA) - 1.0;
-	if (shadowIndex >= 1024.0)
+	if (shadowIndex >= 1025.0)
 		return 1.0; // Don't cast rays for this light
 
 	vec3 origin = pixelpos.xzy;
@@ -780,8 +780,10 @@ float actorColumnAttenuation(vec4 lightpos, bool skipModelCasters)
 float shadowAttenuation(vec4 lightpos, float lightcolorA)
 {
 	float shadowIndex = abs(lightcolorA) - 1.0;
-	if (shadowIndex >= 1024.0)
+	if (shadowIndex >= 1025.0)
 		return 1.0;
+	if (shadowIndex >= 1024.0)
+		return actorColumnAttenuation(lightpos, false);
 	float wallShadow = shadowmapAttenuation(lightpos, shadowIndex);
 	if (wallShadow <= 0.0)
 		return 0.0;
@@ -954,9 +956,11 @@ vec4 getLightColor(Material material, float fogdist, float fogfactor)
 	color.rgb = mix(color.rgb, material.Glow.rgb, material.Glow.a);
 
 	//
-	// apply brightmaps
+	// apply brightmaps (scaled smoothly with world brightness so dark rooms aren't held up by unscaled panes)
 	//
-	color.rgb = min(color.rgb + material.Bright.rgb, 1.0);
+	float nrVMax = clamp(max(vColor.r, max(vColor.g, vColor.b)), 0.0, 1.0);
+	float nrBrightRef = (uLightLevel >= 0.999) ? nrVMax : ((uLightLevel >= 0.0) ? clamp(uLightLevel * 2.0, 0.0, 1.0) : nrVMax);
+	color.rgb = min(color.rgb + material.Bright.rgb * mix(0.30, 1.0, nrBrightRef), 1.0);
 #endif
 
 	//
@@ -980,8 +984,10 @@ vec4 getLightColor(Material material, float fogdist, float fogfactor)
 	{
 		vec3 viewdir = normalize(uCameraPos.xyz-pixelpos.xyz);
 		float rim = pow(1.0-clamp(dot(normalize(material.Normal),viewdir),0.0,1.0),4.0);
-		// Restrained achromatic glint, before fog; affects only model fragments.
-		lit += vec3(0.025)*rim;
+		// Restrained achromatic glint, scaled by low-light floor when unlit and full where dynamically lit.
+		float nrRimFloor = clamp(max(vColor.r, max(vColor.g, vColor.b)), 0.0, 1.0);
+		float nrRimScale = max(nrRimFloor, clamp(grayscale(vec4(lit, 1.0)) * 4.0, 0.0, 1.0));
+		lit += vec3(0.025 * nrRimScale) * rim;
 	}
 	return vec4(lit, material.Base.a * vColor.a);
 }

@@ -47,6 +47,24 @@ inline int RescaleLightLevel(int lightlevel) // TODO/tidy: move out of hwrendere
 }
 
 EXTERN_CVAR(Int, gl_weaponlight);
+EXTERN_CVAR(Float, nr_light_scale);
+EXTERN_CVAR(Float, nr_cave_light);
+EXTERN_CVAR(Float, nr_min_visibility);
+EXTERN_CVAR(Float, nr_lamp_brightness);
+
+struct FLevelLocals;
+struct sector_t;
+struct FDynamicLight;
+class AActor;
+
+float NR_GetSmoothedLightScale(FLevelLocals *Level);
+float NR_GetSectorLightMul(FLevelLocals *Level, const sector_t *sec);
+void NR_SetSectorLightMul(FLevelLocals *Level, int secIdx, float targetMul, float fadeTics);
+bool NR_IsPlayerOwnedLight(const FDynamicLight *light);
+float NR_GetLightEffectiveScale(const FDynamicLight *light);
+float NR_GetLightColorScale(const FDynamicLight *light);
+float NR_GetLightRadiusScale(const FDynamicLight *light);
+double NR_SampleRenderedLight(AActor *self, double x, double y, double z);
 
 inline	int getExtraLight()
 {

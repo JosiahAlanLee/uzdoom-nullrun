@@ -899,6 +899,56 @@ DEFINE_ACTION_FUNCTION_NATIVE(AActor, A_RemoveLight, RemoveLight)
 	ACTION_RETURN_BOOL(RemoveLight(self, lightid.GetIndex()));
 }
 
+//==========================================================================
+//
+// Null Run Carbon Lighting — ZScript native queries & per-sector scale
+//
+//==========================================================================
+
+static int SampleRenderedLightFixed(AActor *self, double x, double y, double z)
+{
+	if (!self || (self->ObjectFlags & OF_EuthanizeMe)) return 0;
+	double val = NR_SampleRenderedLight(self, x, y, z);
+	return int(clamp(val, 0.0, 1000.0) * 100.0 + 0.5);
+}
+
+DEFINE_ACTION_FUNCTION_NATIVE(AActor, SampleRenderedLightFixed, SampleRenderedLightFixed)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_FLOAT(x);
+	PARAM_FLOAT(y);
+	PARAM_FLOAT(z);
+	ACTION_RETURN_INT(SampleRenderedLightFixed(self, x, y, z));
+}
+
+static void SetSectorLightMulDirect(AActor *self, int secIdx, double targetMul, double fadeTics)
+{
+	if (!self || !self->Level) return;
+	NR_SetSectorLightMul(self->Level, secIdx, float(targetMul), float(fadeTics));
+}
+
+DEFINE_ACTION_FUNCTION_NATIVE(AActor, SetSectorLightMul, SetSectorLightMulDirect)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	PARAM_INT(secIdx);
+	PARAM_FLOAT(targetMul);
+	PARAM_FLOAT(fadeTics);
+	SetSectorLightMulDirect(self, secIdx, targetMul, fadeTics);
+	return 0;
+}
+
+static int GetSmoothedLightScaleFixed(AActor *self)
+{
+	FLevelLocals *lvl = self ? self->Level : nullptr;
+	return int(clamp(NR_GetSmoothedLightScale(lvl), 0.0f, 4.0f) * 1000.0f + 0.5f);
+}
+
+DEFINE_ACTION_FUNCTION_NATIVE(AActor, GetSmoothedLightScaleFixed, GetSmoothedLightScaleFixed)
+{
+	PARAM_SELF_PROLOGUE(AActor);
+	ACTION_RETURN_INT(GetSmoothedLightScaleFixed(self));
+}
+
 
 //==========================================================================
 //

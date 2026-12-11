@@ -20,12 +20,180 @@
 #include "g_levellocals.h"
 #include "hw_lighting.h"
 #include "hwrenderer/scene/hw_drawinfo.h"
+#include <chrono>
+#include <cmath>
+#include <algorithm>
 
 // externally settable lighting properties
 static float distfogtable[2][256];	// light to fog conversion table for black fog
 
 CVAR(Int, gl_weaponlight, 8, CVAR_ARCHIVE);
 CVAR(Bool, gl_enhanced_nightvision, false, CVAR_ARCHIVE|CVAR_NOINITCALL)
+
+//==========================================================================
+//
+// Null Run Carbon Lighting CVars & Smooth Slew State
+//
+//==========================================================================
+
+CUSTOM_CVAR(Float, nr_light_scale, 0.45f, CVAR_ARCHIVE)
+{
+	if (self < 0.05f) self = 0.05f;
+	else if (self > 1.50f) self = 1.50f;
+}
+
+CUSTOM_CVAR(Float, nr_cave_light, 0.40f, CVAR_ARCHIVE)
+{
+	if (self < 0.05f) self = 0.05f;
+	else if (self > 1.00f) self = 1.00f;
+}
+
+CUSTOM_CVAR(Float, nr_min_visibility, 0.35f, CVAR_ARCHIVE)
+{
+	if (self < 0.0f) self = 0.0f;
+	else if (self > 1.0f) self = 1.0f;
+}
+
+CUSTOM_CVAR(Float, nr_lamp_brightness, 1.00f, CVAR_ARCHIVE)
+{
+	if (self < 0.25f) self = 0.25f;
+	else if (self > 2.00f) self = 2.00f;
+}
+
+namespace
+{
+	bool g_nrScaleInit = false;
+	float g_nrSmoothedScale = 0.45f;
+	const FLevelLocals *g_nrLastLevel = nullptr;
+	int g_nrLastWorldTimer = 0;
+	std::chrono::steady_clock::time_point g_nrLastWall;
+
+	const FLevelLocals *g_nrSecLevel = nullptr;
+	int g_nrSecLastTic = -1;
+	TArray<float> g_nrSecCur;
+	TArray<float> g_nrSecTarget;
+	TArray<float> g_nrSecStep;
+
+	void NR_StepSectorMultipliers(FLevelLocals *Level)
+	{
+		if (!Level) return;
+		if (Level != g_nrSecLevel || Level->LocalWorldTimer <= 1)
+		{
+			if (Level != g_nrSecLevel)
+			{
+				g_nrSecCur.Clear();
+				g_nrSecTarget.Clear();
+				g_nrSecStep.Clear();
+				g_nrSecLevel = Level;
+			}
+			g_nrSecLastTic = Level->LocalWorldTimer;
+			return;
+		}
+		int dtTics = Level->LocalWorldTimer - g_nrSecLastTic;
+		if (dtTics <= 0) return;
+		g_nrSecLastTic = Level->LocalWorldTimer;
+		const unsigned n = g_nrSecCur.Size();
+		for (unsigned i = 0; i < n; ++i)
+		{
+			float cur = g_nrSecCur[i];
+			float dst = g_nrSecTarget[i];
+			if (cur != dst)
+			{
+				float maxDelta = g_nrSecStep[i] * float(dtTics);
+				float diff = dst - cur;
+				if (std::fabs(diff) <= maxDelta) g_nrSecCur[i] = dst;
+				else g_nrSecCur[i] = cur + (diff > 0.0f ? maxDelta : -maxDelta);
+			}
+		}
+	}
+}
+
+float NR_GetSmoothedLightScale(FLevelLocals *Level)
+{
+	const float want = clamp((float)nr_light_scale, 0.05f, 1.50f);
+	const auto now = std::chrono::steady_clock::now();
+	if (!g_nrScaleInit || (Level && (Level != g_nrLastLevel || Level->LocalWorldTimer <= 3)))
+	{
+		g_nrScaleInit = true;
+		g_nrSmoothedScale = want;
+		g_nrLastLevel = Level;
+		g_nrLastWorldTimer = Level ? Level->LocalWorldTimer : 0;
+		g_nrLastWall = now;
+		NR_StepSectorMultipliers(Level);
+		return g_nrSmoothedScale;
+	}
+
+	float wallDt = std::chrono::duration<float>(now - g_nrLastWall).count();
+	wallDt = clamp(wallDt, 0.0f, 0.10f);
+	float ticDt = 0.0f;
+	if (Level)
+	{
+		if (Level->LocalWorldTimer > g_nrLastWorldTimer)
+			ticDt = clamp(float(Level->LocalWorldTimer - g_nrLastWorldTimer) / float(TICRATE), 0.0f, 2.0f);
+		g_nrLastWorldTimer = Level->LocalWorldTimer;
+		NR_StepSectorMultipliers(Level);
+	}
+
+	const float dt = std::max(wallDt, ticDt);
+	if (dt > 0.0001f)
+	{
+		g_nrLastWall = now;
+		const float maxStep = 0.75f * dt; // ~0.73 s smooth fade for 1.0 -> 0.45 (Rule 5: zero snap)
+		const float diff = want - g_nrSmoothedScale;
+		if (std::fabs(diff) <= maxStep)
+			g_nrSmoothedScale = want;
+		else
+			g_nrSmoothedScale += (diff > 0.0f ? maxStep : -maxStep);
+	}
+	return g_nrSmoothedScale;
+}
+
+void NR_SetSectorLightMul(FLevelLocals *Level, int secIdx, float targetMul, float fadeTics)
+{
+	if (!Level || secIdx < 0 || secIdx > 65535) return;
+	if (Level != g_nrSecLevel)
+	{
+		g_nrSecCur.Clear();
+		g_nrSecTarget.Clear();
+		g_nrSecStep.Clear();
+		g_nrSecLevel = Level;
+		g_nrSecLastTic = Level->LocalWorldTimer;
+	}
+	if (g_nrSecCur.SSize() <= secIdx)
+	{
+		unsigned oldSize = g_nrSecCur.Size();
+		unsigned newSize = unsigned(secIdx + 1);
+		g_nrSecCur.Resize(newSize);
+		g_nrSecTarget.Resize(newSize);
+		g_nrSecStep.Resize(newSize);
+		for (unsigned i = oldSize; i < newSize; ++i)
+		{
+			g_nrSecCur[i] = 1.0f;
+			g_nrSecTarget[i] = 1.0f;
+			g_nrSecStep[i] = 1.0f;
+		}
+	}
+	const float clamped = clamp(targetMul, 0.02f, 2.00f);
+	g_nrSecTarget[secIdx] = clamped;
+	if (fadeTics <= 0.5f || Level->LocalWorldTimer <= 12)
+	{
+		g_nrSecCur[secIdx] = clamped;
+		g_nrSecStep[secIdx] = 1.0f;
+	}
+	else
+	{
+		const float span = std::max(0.05f, std::fabs(clamped - g_nrSecCur[secIdx]));
+		g_nrSecStep[secIdx] = span / fadeTics;
+	}
+}
+
+float NR_GetSectorLightMul(FLevelLocals *Level, const sector_t *sec)
+{
+	if (!Level || !sec || Level != g_nrSecLevel) return 1.0f;
+	const int idx = sec->Index();
+	if (idx < 0 || idx >= g_nrSecCur.SSize()) return 1.0f;
+	return g_nrSecCur[idx];
+}
 
 //==========================================================================
 //
