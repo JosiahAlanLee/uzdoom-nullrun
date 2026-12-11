@@ -50,9 +50,10 @@ layout(std430, binding = 6) buffer LightList
 	vec4 lights[];
 };
 
-// Actor column casters (wishlist item 22a): vec4(x, y, radius, unused) per actor.
+// Actor casters (wishlist item 22a): two vec4s per actor:
+// casters[i*2] = (x, y, radius, modelShadowFlag), casters[i*2+1] = (zBottom, zTop, 0, 0).
 // Binding point 8: LIGHTCASTERS_BINDINGPOINT in shaderuniforms.h (7 is the bone buffer).
-// When the feature is off, ActorCasterCount is 0 and the buffer is empty.
+// When bounded columns are active (or actor shadows are off), ActorCasterCount is 0 here.
 layout(std430, binding = 8) buffer LightActorCasters
 {
 	vec4 casters[];
@@ -214,7 +215,7 @@ void main()
 
 			for (int i = 0; i < ActorCasterCount; i++)
 			{
-				vec4 caster = casters[i];
+				vec4 caster = casters[i * 2];
 				float cr = caster.z;
 				if (cr <= 0.0)
 					continue;

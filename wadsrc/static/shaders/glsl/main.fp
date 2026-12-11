@@ -626,10 +626,166 @@ float shadowmapAttenuation(vec4 lightpos, float shadowIndex)
 	}
 }
 
+float actorColumnAttenuation(vec4 lightpos, bool skipModelCasters)
+{
+	if (uBoundedCasterCount <= 0)
+		return 1.0;
+
+	vec3 ray = pixelpos.xyz - lightpos.xyz;
+	float rayLen3D = length(ray);
+	if (rayLen3D < 0.5)
+		return 1.0;
+
+	// GL world coords are (X, Z_up, Y); actorCasters stores Doom (X, Y, radius, flags) and (zBot, zTop, 0, 0).
+	vec2 Lxy = lightpos.xz;
+	float Lz = lightpos.y;
+	vec2 Dxy = ray.xz;
+	float Dz = ray.y;
+	float len2 = dot(Dxy, Dxy);
+	float invLen = (len2 > 1e-6) ? inversesqrt(len2) : 0.0;
+	float lenXY = (len2 > 1e-6) ? (len2 * invLen) : 0.0;
+	float filterScale = (uShadowmapFilter > 0) ? float(uShadowmapFilter) : 0.0;
+
+	float vis = 1.0;
+	for (int i = 0; i < uBoundedCasterCount; ++i)
+	{
+		vec4 c0 = actorCasters[i * 2];
+		if (skipModelCasters && c0.w > 0.5)
+			continue;
+		float r = c0.z;
+		if (r <= 0.0)
+			continue;
+
+		vec4 c1 = actorCasters[i * 2 + 1];
+		float zBot = c1.x;
+		float zTop = c1.y;
+		if (zTop <= zBot)
+			continue;
+
+		vec2 oc = c0.xy - Lxy;
+		float ocLen2 = dot(oc, oc);
+		float rPad = r + 1.0;
+		// Skip carried lights / own glow sitting inside this actor's 3D cylinder.
+		if (ocLen2 <= rPad * rPad && Lz >= zBot - 1.0 && Lz <= zTop + 1.0)
+			continue;
+
+		// Lift effective bottom cap by 0.5u so the floor directly beneath an actor's feet
+		// lies past the exit cap under overhead lights, while keeping the actor's body lit.
+		float zBotEff = min(zBot + 0.5, zTop);
+
+		float rSoftMax = r + (filterScale > 0.0 ? 8.0 : 0.0);
+		float dPerp = 0.0;
+		float tCylNear = -1e9;
+		float tCylFar = 1e9;
+		float tMid = 0.5;
+		float tCenter = 0.5;
+
+		if (len2 > 1e-6)
+		{
+			tCenter = dot(oc, Dxy) / len2;
+			if (tCenter * lenXY + rSoftMax <= 0.0)
+				continue;
+			if (tCenter * lenXY - rSoftMax >= lenXY)
+				continue;
+
+			vec2 closest = Dxy * tCenter - oc;
+			dPerp = length(closest);
+			if (dPerp >= rSoftMax)
+				continue;
+
+			if (dPerp < r)
+			{
+				float chordHalf = sqrt(max(0.0, r * r - dPerp * dPerp)) * invLen;
+				tCylNear = tCenter - chordHalf;
+				tCylFar = tCenter + chordHalf;
+			}
+			else
+			{
+				tCylNear = tCenter;
+				tCylFar = tCenter;
+			}
+			// Never cast a shadow onto a surface strictly in front of the cylinder.
+			if (tCylNear >= 1.0)
+				continue;
+			tMid = clamp(tCenter, 0.0, 1.0);
+		}
+		else
+		{
+			dPerp = sqrt(ocLen2);
+			if (dPerp >= rSoftMax)
+				continue;
+			if (abs(Dz) > 1e-5)
+				tMid = clamp((0.5 * (zBotEff + zTop) - Lz) / Dz, 0.0, 1.0);
+		}
+
+		// Vertical slab [zBotEff, zTop] exit parameter for self-shadow exclusion.
+		float tZNear = -1e9;
+		float tZFar = 1e9;
+		if (abs(Dz) > 1e-5)
+		{
+			float tz0 = (zBotEff - Lz) / Dz;
+			float tz1 = (zTop - Lz) / Dz;
+			tZNear = min(tz0, tz1);
+			tZFar = max(tz0, tz1);
+		}
+		else if (Lz < zBotEff || Lz > zTop)
+		{
+			tZNear = 1e9;
+			tZFar = -1e9;
+		}
+		if (tZNear >= 1.0)
+			continue;
+
+		float soft = (filterScale > 0.0)
+			? clamp(filterScale * 1.5 * (1.0 - tMid) / max(tMid, 0.15), 0.5, 8.0)
+			: 0.0;
+		float softR = min(soft, r * 0.75);
+		float softZ = min(soft, 0.5 * (zTop - zBotEff));
+
+		float tSpan0 = (len2 > 1e-6) ? clamp(tCylNear, 0.0, 1.0) : 0.0;
+		float tSpan1 = (len2 > 1e-6) ? clamp(tCylFar, 0.0, 1.0) : 1.0;
+		float zA = Lz + Dz * tSpan0;
+		float zB = Lz + Dz * tSpan1;
+		float zMin = min(zA, zB);
+		float zMax = max(zA, zB);
+
+		float radClear = r - dPerp;
+		float zClear = min(zMax - zBotEff, zTop - zMin);
+
+		float tExit = min(tCylFar, tZFar);
+		float exitDist = (1.0 - tExit) * rayLen3D;
+
+		float occ;
+		if (soft <= 0.0)
+		{
+			occ = (radClear > 0.0 && zClear > 0.0 && exitDist > 0.45 && tExit > 0.0) ? 1.0 : 0.0;
+		}
+		else
+		{
+			if (radClear <= -softR || zClear <= -softZ || exitDist <= 0.0 || tExit <= 0.0)
+				continue;
+			float occR = (softR > 1e-4) ? smoothstep(-softR, softR, radClear) : step(0.0, radClear);
+			float occZ = (softZ > 1e-4) ? smoothstep(-softZ, softZ, zClear) : step(0.0, zClear);
+			float occExit = smoothstep(0.0, 0.5, exitDist);
+			occ = occR * occZ * occExit;
+		}
+
+		vis *= (1.0 - occ);
+		if (vis <= 0.001)
+			return 0.0;
+	}
+	return vis;
+}
+
 float shadowAttenuation(vec4 lightpos, float lightcolorA)
 {
 	float shadowIndex = abs(lightcolorA) - 1.0;
-	return shadowmapAttenuation(lightpos, shadowIndex);
+	if (shadowIndex >= 1024.0)
+		return 1.0;
+	float wallShadow = shadowmapAttenuation(lightpos, shadowIndex);
+	if (wallShadow <= 0.0)
+		return 0.0;
+	return wallShadow * actorColumnAttenuation(lightpos, false);
 }
 
 #else

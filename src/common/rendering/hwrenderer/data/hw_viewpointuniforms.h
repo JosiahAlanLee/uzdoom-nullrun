@@ -54,6 +54,7 @@ struct HWViewpointUniforms
 
 	float mThickFogDistance = -1.f;
 	float mThickFogMultiplier = 30.f;
+	int mBoundedCasterCount = 0;
 
 	void CalcDependencies()
 	{

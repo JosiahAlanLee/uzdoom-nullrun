@@ -19,6 +19,7 @@
 
 #include "hw_aabbtree.h"
 #include "stats.h"
+#include <cstdint>
 #include <memory>
 #include <functional>
 
@@ -30,17 +31,44 @@ class IShadowMap
 public:
 	IShadowMap() { }
 	virtual ~IShadowMap();
-	// Transient input for the optional OpenGL model depth pass. Cleared after
+	static constexpr int MAX_SILHOUETTE_LIGHTS = 8;
+
+	// Selected lights for the 2D silhouette/model shadow atlas (point cube or spot frustum).
+	struct SilhouetteLight
+	{
+		float Position[4] = {};   // GL world coords (X, Z_up, Y, radius), interpolated
+		float DoomPos[4] = {};    // Doom coords (X, Y, Z, radius), interpolated
+		float SpotRight[4] = {};  // GL right axis (xyz), w = tanHalf (>0 => single-frustum spot, <=0 => cube)
+		float SpotUp[4] = {};     // GL up axis (xyz, 0)
+		float SpotFwd[4] = {};    // GL forward beam axis (xyz, 0)
+		float ShadowRow = -1.f;   // 1D shadowmap light index
+		uint8_t TileMask = 0;     // active face mask (bits 0..5 for cube, bit 0 for spot)
+	};
+
+	// Transient input for the OpenGL model silhouette depth pass. Cleared after
 	// submission; never retain actor pointers across frames or level changes.
 	TArray<AActor *> ModelCasters;
 	double ModelTicFrac = 0;
 	bool ModelDepthReady = false;
-	uint32_t ModelTileMask = 0;
 	int ModelDepthDraws = 0;
 	int ModelDepthTriangles = 0;
+	int ModelAtlasFaceSize = 512;
+	int ModelAtlasRows = 4;
+	SilhouetteLight SilhouetteLights[MAX_SILHOUETTE_LIGHTS];
+	int SilhouetteLightCount = 0;
+	const void *SilhouetteSources[MAX_SILHOUETTE_LIGHTS] = {};
+	int FogSilhouetteSlot[5] = { -1, -1, -1, -1, -1 };
+	void ClearSilhouetteLights()
+	{
+		SilhouetteLightCount = 0;
+		for (int i = 0; i < MAX_SILHOUETTE_LIGHTS; ++i)
+			SilhouetteLights[i] = SilhouetteLight();
+		for (int i = 0; i < 5; ++i)
+			FogSilhouetteSlot[i] = -1;
+	}
 	void MarkModelCaster(unsigned int index)
 	{
-		if (index < unsigned(ActorCasterCount())) mCasters[index*4+3] = 1;
+		if (index < unsigned(ActorCasterCount())) mCasters[index * 8 + 3] = 1.0f;
 	}
 	void UploadCasterFlags();
 
@@ -88,25 +116,29 @@ public:
 		mLights[index + 3] = r;
 	}
 
-	// Actor column casters (wishlist item 22a): one group of four floats
-	// (x, y, radius, unused) per actor, matching the GPU buffer layout.
-	void SetActorCaster(int index, float x, float y, float radius)
+	// Actor casters (wishlist item 22a + bounded columns): two vec4s (8 floats) per actor:
+	// [0..3] = (x, y, radius, modelShadowFlag), [4..7] = (zBottom, zTop, 0, 0).
+	void SetActorCaster(int index, float x, float y, float radius, float zBottom, float zTop)
 	{
-		index *= 4;
+		index *= 8;
 		mCasters[index] = x;
 		mCasters[index + 1] = y;
 		mCasters[index + 2] = radius;
 		mCasters[index + 3] = 0.0f;
+		mCasters[index + 4] = zBottom;
+		mCasters[index + 5] = zTop;
+		mCasters[index + 6] = 0.0f;
+		mCasters[index + 7] = 0.0f;
 	}
 
 	void SetActorCasterCount(int count)
 	{
-		mCasters.Resize(count * 4);
+		mCasters.Resize(count * 8);
 	}
 
 	int ActorCasterCount() const
 	{
-		return mCasters.Size() / 4;
+		return mCasters.Size() / 8;
 	}
 
 	// Four room practicals plus one persistent player light, in Doom XYZ. Color.w is
@@ -142,7 +174,7 @@ protected:
 	// Working buffer for creating the list of lights. Stored here to avoid allocating memory each frame
 	TArray<float> mLights;
 
-	// Working buffer for the list of actor column casters (4 floats each, see SetActorCaster).
+	// Working buffer for the list of actor casters (8 floats each, see SetActorCaster).
 	TArray<float> mCasters;
 
 	// AABB-tree of the level, used for ray tests, owned by the playsim, not the renderer.

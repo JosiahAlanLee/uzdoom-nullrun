@@ -38,6 +38,7 @@
 #include "matrix.h"
 #include "gl_renderer.h"
 #include "gl_modelshadow.h"
+#include <algorithm>
 #include <map>
 #include <memory>
 
@@ -366,6 +367,7 @@ bool FShader::StartLoad(const char * name, const char * vert_prog_lump, const ch
 
 			float uThickFogDistance;
 			float uThickFogMultiplier;
+			int uBoundedCasterCount;
 		};
 
 		uniform int uTextureMode;
@@ -443,6 +445,14 @@ bool FShader::StartLoad(const char * name, const char * vert_prog_lump, const ch
 		uniform BoneBufferUBO
 		{
 			mat4 bones[NUM_UBO_BONES];
+		};
+		#endif
+
+		// actor shadow caster buffer (bounded columns)
+		#ifdef SUPPORTS_SHADOWMAPS
+		layout(std430, binding = 8) readonly buffer LightActorCasterSSO
+		{
+			vec4 actorCasters[];
 		};
 		#endif
 
@@ -540,8 +550,15 @@ bool FShader::StartLoad(const char * name, const char * vert_prog_lump, const ch
 	fp_comb << "$placeholder$\n" << defines << i_data.GetChars();
 	if (mHasModelShadows)
 	{
-		fp_comb << "uniform int ModelShadowEnabled;\nuniform sampler2D ModelShadowAtlas;\nuniform vec4 ModelShadowPositions[5];\nuniform float ModelShadowRows[5];\nuniform float ModelShadowWeights[5];\n";
-		fp_comb.AppendFormat("#define MODEL_SHADOW_FACE %d.0\n#define MODEL_SHADOW_NEAR %.4f\n#define MODEL_SHADOW_FAR %.4f\n", ModelShadowFaceSize(), ModelShadowBias(), ModelShadowBias() * 4.f);
+		fp_comb << "uniform int ModelShadowCount;\n"
+			"uniform vec4 ModelShadowParams;\n"
+			"uniform sampler2D ModelShadowAtlas;\n"
+			"uniform vec4 ModelShadowPositions[8];\n"
+			"uniform float ModelShadowRows[8];\n"
+			"uniform int ModelShadowTileMasks[8];\n"
+			"uniform vec4 ModelShadowSpotRight[8];\n"
+			"uniform vec4 ModelShadowSpotUp[8];\n"
+			"uniform vec4 ModelShadowSpotFwd[8];\n";
 		fp_comb << GetStringFromLump(fileSystem.CheckNumForFullName("shaders/glsl/modelshadow_sample.glsl"));
 	}
 
@@ -554,19 +571,31 @@ bool FShader::StartLoad(const char * name, const char * vert_prog_lump, const ch
 	FString fragment = GetStringFromLump(fp_lump);
 	if (mHasModelShadows)
 	{
-		FString helper = R"(float modelShadowAttenuation(vec4 lightpos, float lightcolorA)
+		FString helper = R"(float modelShadowAttenuation(vec4 lightpos, float shadowIndex, out bool hasSlot)
 {
-    if(ModelShadowEnabled==0) return 1.0;
-    float row=abs(lightcolorA)-1.0;
-    for(int i=0;i<5;++i) if(ModelShadowPositions[i].w>0.0 && abs(ModelShadowRows[i]-row)<.1)
-        // Fog intensity fades independently; the real light still needs solid shadows.
-        return sampleModelShadow(ModelShadowAtlas,pixelpos.xyz-lightpos.xyz,i,ModelShadowEnabled);
+    hasSlot = false;
+    if (ModelShadowCount <= 0) return 1.0;
+    for (int i = 0; i < ModelShadowCount; ++i)
+    {
+        if (abs(ModelShadowRows[i] - shadowIndex) < 0.1)
+        {
+            hasSlot = true;
+            vec3 lpos = ModelShadowPositions[i].xyz;
+            // Use the exact interpolated shadow-pass light position when in the same portal group.
+            vec3 d = (dot(lightpos.xyz - lpos, lightpos.xyz - lpos) > 16384.0)
+                ? (pixelpos.xyz - lightpos.xyz)
+                : (pixelpos.xyz - lpos);
+            return sampleModelShadowSlot(ModelShadowAtlas, d, i, ModelShadowTileMasks[i],
+                ModelShadowSpotRight[i], ModelShadowSpotUp[i].xyz, ModelShadowSpotFwd[i].xyz, ModelShadowParams);
+        }
+    }
     return 1.0;
 }
 
 )";
 		fragment.Substitute("#ifdef SUPPORTS_RAYTRACING", (helper + "#ifdef SUPPORTS_RAYTRACING").GetChars());
-		fragment.Substitute("return shadowmapAttenuation(lightpos, shadowIndex);", "return shadowmapAttenuation(lightpos, shadowIndex) * modelShadowAttenuation(lightpos, lightcolorA);");
+		fragment.Substitute("return wallShadow * actorColumnAttenuation(lightpos, false);",
+			"bool hasModelSlot = false;\n\tfloat modelShadow = modelShadowAttenuation(lightpos, shadowIndex, hasModelSlot);\n\tif (modelShadow <= 0.0) return 0.0;\n\treturn wallShadow * modelShadow * actorColumnAttenuation(lightpos, hasModelSlot);");
 	}
 	fp_comb << RemoveLayoutLocationDecl(fragment, "in").GetChars() << "\n";
 	FString placeholder = "\n";
@@ -881,10 +910,14 @@ bool FShader::FinishLoad()
 	if (shadowmapindex != -1) glUniform1i(shadowmapindex, 16);
 	int modelmapindex = glGetUniformLocation(hShader, "ModelShadowAtlas");
 	if (modelmapindex != -1) glUniform1i(modelmapindex, 18);
-	mModelShadowEnabled = glGetUniformLocation(hShader, "ModelShadowEnabled");
+	mModelShadowCount = glGetUniformLocation(hShader, "ModelShadowCount");
+	mModelShadowParams = glGetUniformLocation(hShader, "ModelShadowParams");
 	mModelShadowPositions = glGetUniformLocation(hShader, "ModelShadowPositions");
 	mModelShadowRows = glGetUniformLocation(hShader, "ModelShadowRows");
-	mModelShadowWeights = glGetUniformLocation(hShader, "ModelShadowWeights");
+	mModelShadowTileMasks = glGetUniformLocation(hShader, "ModelShadowTileMasks");
+	mModelShadowSpotRight = glGetUniformLocation(hShader, "ModelShadowSpotRight");
+	mModelShadowSpotUp = glGetUniformLocation(hShader, "ModelShadowSpotUp");
+	mModelShadowSpotFwd = glGetUniformLocation(hShader, "ModelShadowSpotFwd");
 
 	int lightmapindex = glGetUniformLocation(hShader, "LightMap");
 	if (lightmapindex != -1) glUniform1i(lightmapindex, 17);
@@ -930,22 +963,45 @@ FShader::~FShader()
 bool FShader::Bind()
 {
 	GLRenderer->mShaderManager->SetActiveShader(this);
-	int ready = (screen->mShadowMap.Enabled() && screen->mShadowMap.ModelDepthReady)
-		? int(screen->mShadowMap.ModelTileMask) : 0;
-	if (mModelShadowEnabled >= 0 && ready != mModelShadowLastEnabled)
+	auto &sm = screen->mShadowMap;
+	int count = (sm.Enabled() && sm.ModelDepthReady && GLRenderer->mModelShadowMap)
+		? std::min(sm.SilhouetteLightCount, IShadowMap::MAX_SILHOUETTE_LIGHTS) : 0;
+	if (mModelShadowCount >= 0 && count != mModelShadowLastCount)
 	{
-		glUniform1i(mModelShadowEnabled, ready);
-		mModelShadowLastEnabled = ready;
+		glUniform1i(mModelShadowCount, count);
+		mModelShadowLastCount = count;
 	}
-	if (mModelShadowEnabled >= 0 && ready && mModelShadowVersion != GLRenderer->mModelShadowMap->Version)
+	if (mModelShadowCount >= 0 && count > 0 && mModelShadowVersion != GLRenderer->mModelShadowMap->Version)
 	{
 		mModelShadowVersion = GLRenderer->mModelShadowMap->Version;
-		glUniform4fv(mModelShadowPositions, 5, &screen->mShadowMap.FogPositions[0][0]);
-		float rows[5];
-		for (int i = 0; i < 5; ++i) rows[i] = screen->mShadowMap.FogColors[i][3];
-		glUniform1fv(mModelShadowRows, 5, rows);
-		glUniform1fv(mModelShadowWeights, 5, screen->mShadowMap.FogWeights);
-
+		float bias = ModelShadowBias();
+		if (mModelShadowParams >= 0)
+			glUniform4f(mModelShadowParams, float(sm.ModelAtlasFaceSize), bias, bias * 4.f, float(sm.ModelAtlasRows));
+		float positions[IShadowMap::MAX_SILHOUETTE_LIGHTS * 4] = {};
+		float rows[IShadowMap::MAX_SILHOUETTE_LIGHTS] = {};
+		int masks[IShadowMap::MAX_SILHOUETTE_LIGHTS] = {};
+		float spotRight[IShadowMap::MAX_SILHOUETTE_LIGHTS * 4] = {};
+		float spotUp[IShadowMap::MAX_SILHOUETTE_LIGHTS * 4] = {};
+		float spotFwd[IShadowMap::MAX_SILHOUETTE_LIGHTS * 4] = {};
+		for (int i = 0; i < count; ++i)
+		{
+			const auto &sl = sm.SilhouetteLights[i];
+			for (int k = 0; k < 4; ++k)
+			{
+				positions[i * 4 + k] = sl.Position[k];
+				spotRight[i * 4 + k] = sl.SpotRight[k];
+				spotUp[i * 4 + k] = sl.SpotUp[k];
+				spotFwd[i * 4 + k] = sl.SpotFwd[k];
+			}
+			rows[i] = sl.ShadowRow;
+			masks[i] = int(sl.TileMask);
+		}
+		if (mModelShadowPositions >= 0) glUniform4fv(mModelShadowPositions, count, positions);
+		if (mModelShadowRows >= 0) glUniform1fv(mModelShadowRows, count, rows);
+		if (mModelShadowTileMasks >= 0) glUniform1iv(mModelShadowTileMasks, count, masks);
+		if (mModelShadowSpotRight >= 0) glUniform4fv(mModelShadowSpotRight, count, spotRight);
+		if (mModelShadowSpotUp >= 0) glUniform4fv(mModelShadowSpotUp, count, spotUp);
+		if (mModelShadowSpotFwd >= 0) glUniform4fv(mModelShadowSpotFwd, count, spotFwd);
 	}
 	return true;
 }

@@ -29,6 +29,7 @@
 #include "vulkan/system/vk_commandbuffer.h"
 #include "vulkan/renderer/vk_renderstate.h"
 #include "vulkan/renderer/vk_pprenderstate.h"
+#include "vulkan/renderer/vk_descriptorset.h"
 #include "vulkan/shaders/vk_ppshader.h"
 #include "vulkan/textures/vk_pptexture.h"
 #include "vulkan/textures/vk_renderbuffers.h"
@@ -350,6 +351,9 @@ void VkPostprocess::UpdateShadowMap()
 		VkImageTransition()
 			.AddImage(&fb->GetTextureManager()->Shadowmap, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false)
 			.Execute(fb->GetCommands()->GetDrawCommands());
+
+		if (screen->mShadowMap.ActorCasterCount() > 0)
+			fb->GetDescriptorSetManager()->UpdateHWBufferSet();
 
 		screen->mShadowMap.FinishUpdate();
 	}
