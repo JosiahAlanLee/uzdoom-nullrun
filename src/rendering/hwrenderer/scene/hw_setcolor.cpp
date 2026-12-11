@@ -30,18 +30,37 @@
 //==========================================================================
 void SetColor(FRenderState &state, FLevelLocals* Level, ELightMode lightmode, int sectorlightlevel, int rellight, bool fullbright, const FColormap &cm, float alpha, bool weapon)
 {
+	const float nrScale = NR_GetSmoothedLightScale(Level);
 	if (fullbright)
 	{
-		state.SetColorAlpha(0xffffff, alpha, 0);
+		if (!weapon)
+		{
+			const float em = 0.30f + 0.70f * clamp(nrScale, 0.0f, 1.0f);
+			const uint8_t eb = (uint8_t)clamp(int(255.0f * em + 0.5f), 0, 255);
+			state.SetColorAlpha(PalEntry(255, eb, eb, eb), alpha, 0);
+		}
+		else
+		{
+			state.SetColorAlpha(0xffffff, alpha, 0);
+		}
 		if (isSoftwareLighting(lightmode)) state.SetSoftLightLevel(255);
 		else state.SetNoSoftLightLevel();
 	}
 	else
 	{
-		int hwlightlevel = CalcLightLevel(lightmode, sectorlightlevel, rellight, weapon, cm.BlendFactor);
+		const int scaledSec = hw_ClampLight(int(sectorlightlevel * nrScale + 0.5f));
+		int hwlightlevel = CalcLightLevel(lightmode, scaledSec, rellight, weapon, cm.BlendFactor);
 		PalEntry pe = CalcLightColor(lightmode, hwlightlevel, cm.LightColor, cm.BlendFactor);
+		if (nrScale < 0.5f)
+		{
+			const float minVis = clamp((float)nr_min_visibility, 0.0f, 1.0f);
+			const float floorScale = (minVis * 0.30f) + (1.0f - minVis * 0.30f) * clamp(nrScale / 0.5f, 0.0f, 1.0f);
+			pe.r = (uint8_t)clamp(int(pe.r * floorScale + 0.5f), 0, 255);
+			pe.g = (uint8_t)clamp(int(pe.g * floorScale + 0.5f), 0, 255);
+			pe.b = (uint8_t)clamp(int(pe.b * floorScale + 0.5f), 0, 255);
+		}
 		state.SetColorAlpha(pe, alpha, cm.Desaturation);
-		if (isSoftwareLighting(lightmode)) state.SetSoftLightLevel(hw_ClampLight(sectorlightlevel + rellight), cm.BlendFactor);
+		if (isSoftwareLighting(lightmode)) state.SetSoftLightLevel(hw_ClampLight(scaledSec + rellight), cm.BlendFactor);
 		else state.SetNoSoftLightLevel();
 	}
 }

@@ -1449,6 +1449,11 @@ class Actor : Thinker native
 	native bool A_AttachLightDef(Name lightid, Name lightdef);
 	native bool A_AttachLight(Name lightid, int type, Color lightcolor, int radius1, int radius2, int flags = 0, Vector3 ofs = (0,0,0), double param = 0, double spoti = 10, double spoto = 25, double spotp = 0, double intensity = 1.0);
 	native bool A_RemoveLight(Name lightid);
+	native clearscope int SampleRenderedLightFixed(Vector3 pos) const;
+	clearscope double SampleRenderedLight(Vector3 pos) const { return SampleRenderedLightFixed(pos) * 0.01; }
+	native void SetSectorLightMul(int secIdx, double targetMul, double fadeTics = 35.0);
+	native clearscope int GetSmoothedLightScaleFixed() const;
+	clearscope double GetSmoothedLightScale() const { return GetSmoothedLightScaleFixed() * 0.001; }
 
 	//================================================
 	//

@@ -308,3 +308,8 @@ public:
 
 	FDynamicLightTouchLists touchlists;
 };
+
+// Null Run Carbon lighting bridges (playsim <-> hardware renderer)
+float NR_GetSmoothedLightScale(FLevelLocals *Level);
+void NR_SetSectorLightMul(FLevelLocals *Level, int secIdx, float targetMul, float fadeTics);
+double NR_SampleRenderedLight(AActor *self, double x, double y, double z);

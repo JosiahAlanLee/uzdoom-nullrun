@@ -93,7 +93,7 @@ CVAR(Bool, gl_light_shadowmap_actors_bounded, true, CVAR_ARCHIVE | CVAR_GLOBALCO
 CVAR(Bool, gl_light_shadowmap_silhouettes, true, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 
 // Maximum number of lights receiving a 2D model silhouette shadow map (1..8).
-CUSTOM_CVAR(Int, gl_light_shadowmap_silhouettes_lights, 4, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
+CUSTOM_CVAR(Int, gl_light_shadowmap_silhouettes_lights, 8, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 {
 	if (self < 1)
 		self = 1;
