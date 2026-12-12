@@ -36,19 +36,19 @@ CVAR(Bool, gl_enhanced_nightvision, false, CVAR_ARCHIVE|CVAR_NOINITCALL)
 //
 //==========================================================================
 
-CUSTOM_CVAR(Float, nr_light_scale, 0.45f, CVAR_ARCHIVE)
+CUSTOM_CVAR(Float, nr_light_scale, 0.28f, CVAR_ARCHIVE)
 {
 	if (self < 0.05f) self = 0.05f;
 	else if (self > 1.50f) self = 1.50f;
 }
 
-CUSTOM_CVAR(Float, nr_cave_light, 0.40f, CVAR_ARCHIVE)
+CUSTOM_CVAR(Float, nr_cave_light, 0.35f, CVAR_ARCHIVE)
 {
 	if (self < 0.05f) self = 0.05f;
 	else if (self > 1.00f) self = 1.00f;
 }
 
-CUSTOM_CVAR(Float, nr_min_visibility, 0.35f, CVAR_ARCHIVE)
+CUSTOM_CVAR(Float, nr_min_visibility, 0.60f, CVAR_ARCHIVE)
 {
 	if (self < 0.0f) self = 0.0f;
 	else if (self > 1.0f) self = 1.0f;
