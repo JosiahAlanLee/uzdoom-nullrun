@@ -626,7 +626,7 @@ float shadowmapAttenuation(vec4 lightpos, float shadowIndex)
 	}
 }
 
-float actorColumnAttenuation(vec4 lightpos, bool skipModelCasters)
+float actorColumnAttenuation(vec4 lightpos, bool hasModelSlot)
 {
 	if (uBoundedCasterCount <= 0)
 		return 1.0;
@@ -650,7 +650,8 @@ float actorColumnAttenuation(vec4 lightpos, bool skipModelCasters)
 	for (int i = 0; i < uBoundedCasterCount; ++i)
 	{
 		vec4 c0 = actorCasters[i * 2];
-		if (skipModelCasters && c0.w > 0.5)
+		// Policy 2 suppresses columns for all lights; 1 only for an atlas-backed light.
+		if (c0.w > 1.5 || (hasModelSlot && c0.w > 0.5))
 			continue;
 		float r = c0.z;
 		if (r <= 0.0)
@@ -777,18 +778,48 @@ float actorColumnAttenuation(vec4 lightpos, bool skipModelCasters)
 	return vis;
 }
 
+#ifdef SUPPORTS_MODEL_SHADOWS
+float modelShadowAttenuation(vec4 lightpos, float shadowIndex, out bool hasSlot)
+{
+    hasSlot = false;
+    if (ModelShadowCount <= 0) return 1.0;
+    for (int i = 0; i < ModelShadowCount; ++i)
+    {
+        if (abs(ModelShadowRows[i] - shadowIndex) < 0.1)
+        {
+            hasSlot = true;
+            vec3 lpos = ModelShadowPositions[i].xyz;
+            // Use the exact interpolated shadow-pass light position when in the same portal group.
+            vec3 d = (dot(lightpos.xyz - lpos, lightpos.xyz - lpos) > 16384.0)
+                ? (pixelpos.xyz - lightpos.xyz)
+                : (pixelpos.xyz - lpos);
+            return sampleModelShadowSlot(ModelShadowAtlas, d, i, ModelShadowTileMasks[i],
+                ModelShadowSpotRight[i], ModelShadowSpotUp[i].xyz, ModelShadowSpotFwd[i].xyz, ModelShadowParams);
+        }
+    }
+    return 1.0;
+}
+#endif
+
 float shadowAttenuation(vec4 lightpos, float lightcolorA)
 {
 	float shadowIndex = abs(lightcolorA) - 1.0;
 	if (shadowIndex >= 1025.0)
 		return 1.0;
 	if (shadowIndex >= 1024.0)
-		return actorColumnAttenuation(lightpos, true);
+		return actorColumnAttenuation(lightpos, false);
 	float wallShadow = shadowmapAttenuation(lightpos, shadowIndex);
 	if (wallShadow <= 0.0)
 		return 0.0;
-	// Model casters (flagged in the caster list) never cast a column: see gl_light_shadowmap_model_columns.
-	return wallShadow * actorColumnAttenuation(lightpos, true);
+#ifdef SUPPORTS_MODEL_SHADOWS
+	bool hasModelSlot;
+	float modelShadow = modelShadowAttenuation(lightpos, shadowIndex, hasModelSlot);
+	if (modelShadow <= 0.0)
+		return 0.0;
+	return wallShadow * modelShadow * actorColumnAttenuation(lightpos, hasModelSlot);
+#else
+	return wallShadow * actorColumnAttenuation(lightpos, false);
+#endif
 }
 
 #else

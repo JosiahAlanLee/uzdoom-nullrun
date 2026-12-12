@@ -66,9 +66,17 @@ public:
 		for (int i = 0; i < 5; ++i)
 			FogSilhouetteSlot[i] = -1;
 	}
+	// Packed column policy: 0 = normal, 1 = represented in the model atlas,
+	// 2 = never cast a column. A successful atlas submission must not clear 2.
 	void MarkModelCaster(unsigned int index)
 	{
-		if (index < unsigned(ActorCasterCount())) mCasters[index * 8 + 3] = 1.0f;
+		if (index < unsigned(ActorCasterCount()) && mCasters[index * 8 + 3] == 0.0f)
+			mCasters[index * 8 + 3] = 1.0f;
+	}
+	void SuppressModelCasterColumn(unsigned int index)
+	{
+		if (index < unsigned(ActorCasterCount()))
+			mCasters[index * 8 + 3] = 2.0f;
 	}
 	void UploadCasterFlags();
 
@@ -117,7 +125,7 @@ public:
 	}
 
 	// Actor casters (wishlist item 22a + bounded columns): two vec4s (8 floats) per actor:
-	// [0..3] = (x, y, radius, modelShadowFlag), [4..7] = (zBottom, zTop, 0, 0).
+	// [0..3] = (x, y, radius, columnPolicy), [4..7] = (zBottom, zTop, 0, 0).
 	void SetActorCaster(int index, float x, float y, float radius, float zBottom, float zTop)
 	{
 		index *= 8;

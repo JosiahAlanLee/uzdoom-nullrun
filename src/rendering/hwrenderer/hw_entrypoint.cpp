@@ -330,7 +330,7 @@ static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActo
 			sm->SetActorCaster(i, (float)candidate.pos.X, (float)candidate.pos.Y, cradius, zBottom, zTop);
 			if (!gl_light_shadowmap_model_columns && mo->state != nullptr
 				&& FindModelFrame(mo, mo->sprite, mo->frame, !!(mo->flags & MF_DROPPED)) != nullptr)
-				sm->MarkModelCaster(i);
+				sm->SuppressModelCasterColumn(i);
 		}
 	}
 }

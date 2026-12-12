@@ -550,7 +550,8 @@ bool FShader::StartLoad(const char * name, const char * vert_prog_lump, const ch
 	fp_comb << "$placeholder$\n" << defines << i_data.GetChars();
 	if (mHasModelShadows)
 	{
-		fp_comb << "uniform int ModelShadowCount;\n"
+		fp_comb << "#define SUPPORTS_MODEL_SHADOWS\n"
+			"uniform int ModelShadowCount;\n"
 			"uniform vec4 ModelShadowParams;\n"
 			"uniform sampler2D ModelShadowAtlas;\n"
 			"uniform vec4 ModelShadowPositions[8];\n"
@@ -569,34 +570,6 @@ bool FShader::StartLoad(const char * name, const char * vert_prog_lump, const ch
 	vertexCode.Substitute("#include \"shaders/glsl/modelskinning.glsl\"", GetStringFromLump(fileSystem.GetNumForFullName("shaders/glsl/modelskinning.glsl")));
 	vp_comb << RemoveLayoutLocationDecl(vertexCode, "out").GetChars() << "\n";
 	FString fragment = GetStringFromLump(fp_lump);
-	if (mHasModelShadows)
-	{
-		FString helper = R"(float modelShadowAttenuation(vec4 lightpos, float shadowIndex, out bool hasSlot)
-{
-    hasSlot = false;
-    if (ModelShadowCount <= 0) return 1.0;
-    for (int i = 0; i < ModelShadowCount; ++i)
-    {
-        if (abs(ModelShadowRows[i] - shadowIndex) < 0.1)
-        {
-            hasSlot = true;
-            vec3 lpos = ModelShadowPositions[i].xyz;
-            // Use the exact interpolated shadow-pass light position when in the same portal group.
-            vec3 d = (dot(lightpos.xyz - lpos, lightpos.xyz - lpos) > 16384.0)
-                ? (pixelpos.xyz - lightpos.xyz)
-                : (pixelpos.xyz - lpos);
-            return sampleModelShadowSlot(ModelShadowAtlas, d, i, ModelShadowTileMasks[i],
-                ModelShadowSpotRight[i], ModelShadowSpotUp[i].xyz, ModelShadowSpotFwd[i].xyz, ModelShadowParams);
-        }
-    }
-    return 1.0;
-}
-
-)";
-		fragment.Substitute("#ifdef SUPPORTS_RAYTRACING", (helper + "#ifdef SUPPORTS_RAYTRACING").GetChars());
-		fragment.Substitute("return wallShadow * actorColumnAttenuation(lightpos, false);",
-			"bool hasModelSlot = false;\n\tfloat modelShadow = modelShadowAttenuation(lightpos, shadowIndex, hasModelSlot);\n\tif (modelShadow <= 0.0) return 0.0;\n\treturn wallShadow * modelShadow * actorColumnAttenuation(lightpos, hasModelSlot);");
-	}
 	fp_comb << RemoveLayoutLocationDecl(fragment, "in").GetChars() << "\n";
 	FString placeholder = "\n";
 	TArray<FString> filenames_for_error;
