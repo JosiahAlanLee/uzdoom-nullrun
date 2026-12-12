@@ -72,6 +72,10 @@ extern bool NoInterpolateView;
 CVAR(Float, gl_water_immersion, 0.0f, CVAR_NOSET)
 CVAR(Int, gl_water_volumes, 0, CVAR_NOSET)
 CVAR(Bool, gl_water_overflow, false, CVAR_NOSET)
+// 12-12 (owner: the mobs 'still have the cylinder, and it's really obvious'): a caster with a model
+// never casts the cylinder column. Lights with a silhouette slot shade it by its real shape;
+// other lights give it no actor shadow. 1 restores the columns for models not in the atlas.
+CVAR(Bool, gl_light_shadowmap_model_columns, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 
 static void SetWaterState(float immersion, int volumes, bool overflow)
 {
@@ -322,7 +326,12 @@ static void CollectActorShadowCasters(IShadowMap *sm, FLevelLocals *Level, AActo
 		// distances, and the GPU path works in floats anyway.
 		float cradius = gl_light_shadowmap_actors_renderradius ? (float)mo->RenderRadius() : (float)mo->radius;
 		if (gl_light_shadowmap_actors)
+		{
 			sm->SetActorCaster(i, (float)candidate.pos.X, (float)candidate.pos.Y, cradius, zBottom, zTop);
+			if (!gl_light_shadowmap_model_columns && mo->state != nullptr
+				&& FindModelFrame(mo, mo->sprite, mo->frame, !!(mo->flags & MF_DROPPED)) != nullptr)
+				sm->MarkModelCaster(i);
+		}
 	}
 }
 

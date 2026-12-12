@@ -783,11 +783,12 @@ float shadowAttenuation(vec4 lightpos, float lightcolorA)
 	if (shadowIndex >= 1025.0)
 		return 1.0;
 	if (shadowIndex >= 1024.0)
-		return actorColumnAttenuation(lightpos, false);
+		return actorColumnAttenuation(lightpos, true);
 	float wallShadow = shadowmapAttenuation(lightpos, shadowIndex);
 	if (wallShadow <= 0.0)
 		return 0.0;
-	return wallShadow * actorColumnAttenuation(lightpos, false);
+	// Model casters (flagged in the caster list) never cast a column: see gl_light_shadowmap_model_columns.
+	return wallShadow * actorColumnAttenuation(lightpos, true);
 }
 
 #else
