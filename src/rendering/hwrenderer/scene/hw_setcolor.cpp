@@ -28,21 +28,15 @@
 // set current light color
 //
 //==========================================================================
-void SetColor(FRenderState &state, FLevelLocals* Level, ELightMode lightmode, int sectorlightlevel, int rellight, bool fullbright, const FColormap &cm, float alpha, bool weapon)
+void SetColor(FRenderState &state, FLevelLocals* Level, ELightMode lightmode, int sectorlightlevel, int rellight, bool fullbright, const FColormap &cm, float alpha, bool weapon, bool nrUnscaled)
 {
-	const float nrScale = NR_GetSmoothedLightScale(Level);
+	// nrUnscaled: fullbright sprites, models and flats arrive here as light level 255, not as fullbright.
+	// Null Run 12-11 (owner: "Glowing things should stay bright"): they keep full strength at every light scale.
+	const float nrScale = nrUnscaled ? 1.0f : NR_GetSmoothedLightScale(Level);
 	if (fullbright)
 	{
-		if (!weapon)
-		{
-			const float em = 0.30f + 0.70f * clamp(nrScale, 0.0f, 1.0f);
-			const uint8_t eb = (uint8_t)clamp(int(255.0f * em + 0.5f), 0, 255);
-			state.SetColorAlpha(PalEntry(255, eb, eb, eb), alpha, 0);
-		}
-		else
-		{
-			state.SetColorAlpha(0xffffff, alpha, 0);
-		}
+		// Null Run 12-11 (owner: "Glowing things should stay bright"): fullbright surfaces keep full strength at every light scale
+		state.SetColorAlpha(0xffffff, alpha, 0);
 		if (isSoftwareLighting(lightmode)) state.SetSoftLightLevel(255);
 		else state.SetNoSoftLightLevel();
 	}
